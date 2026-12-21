@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://localhost:5432/sublime
+    username: postgres
+    password: postgres
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+
+redis:
+  redisson:
+    host: redis://127.0.0.1:6379
+    password: sublime_redis
+    connection-pool-size: 10
+    connection-minimum-idle-size: 5
+    connect-timeout: 10000

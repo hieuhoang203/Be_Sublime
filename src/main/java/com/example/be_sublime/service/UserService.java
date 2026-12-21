@@ -3,117 +3,182 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.config.security.JwtService;
 import com.example.be_sublime.entity.User;
 import com.example.be_sublime.repository.UserRepository;
+import com.example.be_sublime.request.LoginRequest;
 import com.example.be_sublime.request.RegisterRequest;
+import com.example.be_sublime.response.AuthResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Objects;
+import java.util.Optional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserService {
 
     private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
 
-    private final String emailRegex = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
+    private static final String EMAIL_REGEX = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
+    private static final String PASSWORD_REGEX = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}$";
 
-    private final String passwordRegex = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).+$";
-
-    public Map<Object, Object> validateUser(Map<Object, Object> map, RegisterRequest request) {
-        Result result;
-        if (request.getFirstName().isEmpty()){
-            result = Result.formError(Message.FIRSTNAME_CANNOT_BE_BLANK.getCode(),  Message.FIRSTNAME_CANNOT_BE_BLANK.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        if (request.getLastName().isEmpty()){
-            result = Result.formError(Message.FIRSTNAME_CANNOT_BE_BLANK.getCode(),  Message.FIRSTNAME_CANNOT_BE_BLANK.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        if (request.getEmail() == null){
-            result = Result.formError(Message.EMAIL_CANNOT_BE_BLANK.getCode(),  Message.EMAIL_CANNOT_BE_BLANK.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        if (request.getPassword() == null){
-            result = Result.formError(Message.PASSWORD_CANNOT_BE_BLANK.getCode(),  Message.PASSWORD_CANNOT_BE_BLANK.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        if (!request.getEmail().matches(emailRegex)){
-            result = Result.formError(Message.INVALID_EMAIL_FORMAT.getCode(),  Message.INVALID_EMAIL_FORMAT.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        List<String> emailList = userRepository.findAllEmail();
-        if (emailList.contains(request.getEmail())){
-            result = Result.formError(Message.EMAIL_USER_EXIST.getCode(),  Message.EMAIL_USER_EXIST.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        if (!request.getPassword().matches(passwordRegex)){
-            result = Result.formError(Message.INVALID_PASSWORD_FORMAT.getCode(),  Message.INVALID_PASSWORD_FORMAT.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-
-        if (!request.getConfirmPassword().equals(request.getPassword())){
-            result = Result.formError(Message.PASSWORDS_DO_NOT_MATCH.getCode(),  Message.PASSWORDS_DO_NOT_MATCH.name());
-            map.put(Constant.RESPONSE_KEY.RESULT,result);
-            return map;
-        }
-        return map;
+    private AuthResponse.UserProfile toProfile(User user) {
+        return AuthResponse.UserProfile.builder()
+                .id(user.getId())
+                .firstName(user.getFirstName())
+                .lastName(user.getLastName())
+                .stageName(user.getStageName())
+                .email(user.getEmail())
+                .role(user.getRole())
+                .status(user.getStatus())
+                .build();
     }
 
-    public Map<Object,Object> registerUser(RegisterRequest request){
-        Map<Object,Object> map = new HashMap<>();
-        Result result = Result.OK();
-        try {
-            map = validateUser(map, request);
-            if (!map.containsKey(Constant.RESPONSE_KEY.RESULT)) {
+    public Map<Object, Object> registerUser(RegisterRequest request) {
+        Map<Object, Object> map = new HashMap<>();
+
+        String email = request.getEmail() != null ? request.getEmail().trim().toLowerCase() : "";
+        if (request.getFirstName() == null || request.getFirstName().trim().isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.FIRSTNAME_CANNOT_BE_BLANK.getCode(), Message.FIRSTNAME_CANNOT_BE_BLANK.getMessage()));
+            return map;
+        }
+        if (request.getLastName() == null || request.getLastName().trim().isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.LASTNAME_CANNOT_BE_BLANK.getCode(), Message.LASTNAME_CANNOT_BE_BLANK.getMessage()));
+            return map;
+        }
+        if (!email.matches(EMAIL_REGEX)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_EMAIL_FORMAT.getCode(), Message.INVALID_EMAIL_FORMAT.getMessage()));
+            return map;
+        }
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.EMAIL_USER_EXIST.getCode(), "Email already exists!"));
+            return map;
+        }
+        if (request.getPassword() == null || !request.getPassword().matches(PASSWORD_REGEX)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PASSWORD_FORMAT.getCode(), "Password must be at least 8 characters and include uppercase, lowercase, and a number."));
+            return map;
+        }
+        if (!request.getPassword().equals(request.getConfirmPassword())) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.PASSWORDS_DO_NOT_MATCH.getCode(), Message.PASSWORDS_DO_NOT_MATCH.getMessage()));
+            return map;
+        }
+
+        // Security: Never allow self-registration as ADMIN; only USER or ARTIST
+        String normalizedRole = "artist".equalsIgnoreCase(request.getRole())
+                ? Constant.Role.ARTIST.name()
+                : Constant.Role.USER.name();
+
+        String stageName = null;
+        if (Constant.Role.ARTIST.name().equals(normalizedRole)) {
+            if (request.getStageName() == null || request.getStageName().trim().isEmpty()) {
+                map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.STAGE_NAME_CANNOT_BE_BLANK.getCode(), Message.STAGE_NAME_CANNOT_BE_BLANK.getMessage()));
                 return map;
             }
+            stageName = request.getStageName().trim();
+        }
 
-            String idUser = UUID.randomUUID().toString();
+        try {
+            Byte status = Constant.Role.USER.name().equals(normalizedRole)
+                    ? Constant.StatusUser.ACTIVE
+                    : Constant.StatusUser.PENDING;
 
             User user = User.builder()
-                    .id(idUser)
-                    .firstName(request.getFirstName())
-                    .lastName(request.getLastName())
-                    .stageName(request.getStageName().isEmpty() ? request.getStageName() : null)
-                    .email(request.getEmail())
-                    .password(request.getPassword())
-                    .role(request.getRole())
-                    .status(request.getRole().equalsIgnoreCase("user") ? Constant.StatusUser.ACTIVE : Constant.StatusUser.PENDING)
-                    .createdBy(idUser)
+                    .firstName(request.getFirstName().trim())
+                    .lastName(request.getLastName().trim())
+                    .stageName(stageName)
+                    .email(email)
+                    .password(passwordEncoder.encode(request.getPassword()))
+                    .role(normalizedRole)
+                    .status(status)
                     .createdDate(new Timestamp(System.currentTimeMillis()))
                     .build();
-            userRepository.save(user);
 
-            map.put(Constant.RESPONSE_KEY.DATA, user.getId());
+            User saved = userRepository.save(user);
+            saved.setCreatedBy(saved.getId());
+            userRepository.save(saved);
 
+            String token = Objects.equals(status, Constant.StatusUser.ACTIVE)
+                    ? jwtService.generateToken(saved.getId(), saved.getEmail(), saved.getRole())
+                    : null;
+
+            AuthResponse authResponse = AuthResponse.builder()
+                    .token(token)
+                    .user(toProfile(saved))
+                    .build();
+
+            map.put(Constant.RESPONSE_KEY.DATA, authResponse);
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         } catch (Exception e) {
-            System.out.println("Lỗi khi thực hiện thêm mới người dùng ! {} " + e.getMessage());
-            result = new Result(Message.CANNOT_ADD_NEW_USER.getCode(), false, Message.CANNOT_ADD_NEW_USER.getMessage());
-            map.put(Constant.RESPONSE_KEY.DATA, request);
+            log.error("Error while registering user: {}", e.getMessage(), e);
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.CANNOT_ADD_NEW_USER.getCode(), Message.CANNOT_ADD_NEW_USER.getMessage()));
         }
-        map.put(Constant.RESPONSE_KEY.RESULT, result);
         return map;
     }
 
+    public Map<Object, Object> loginUser(LoginRequest request, boolean adminPortal) {
+        Map<Object, Object> map = new HashMap<>();
 
+        String email = request.getEmail() != null ? request.getEmail().trim().toLowerCase() : "";
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(email);
+
+        if (userOpt.isEmpty() || !passwordEncoder.matches(request.getPassword(), userOpt.get().getPassword())) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PASSWORD.getCode(), "Invalid email or password."));
+            return map;
+        }
+
+        User user = userOpt.get();
+        boolean isAdmin = Constant.Role.ADMIN.name().equalsIgnoreCase(user.getRole());
+
+        // Enforce portal separation without leaking role details
+        if (adminPortal && !isAdmin) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PASSWORD.getCode(), "Invalid email or password."));
+            return map;
+        }
+        if (!adminPortal && isAdmin) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PASSWORD.getCode(), "Invalid email or password."));
+            return map;
+        }
+
+        if (Objects.equals(user.getStatus(), Constant.StatusUser.PENDING)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.CANNOT_LOG_IN.getCode(), "Your artist account is pending admin approval."));
+            return map;
+        }
+        if (Objects.equals(user.getStatus(), Constant.StatusUser.INACTIVE)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.CANNOT_LOG_IN.getCode(), "Your account has been suspended."));
+            return map;
+        }
+
+        String token = jwtService.generateToken(user.getId(), user.getEmail(), user.getRole());
+        AuthResponse authResponse = AuthResponse.builder()
+                .token(token)
+                .user(toProfile(user))
+                .build();
+
+        map.put(Constant.RESPONSE_KEY.DATA, authResponse);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    public Map<Object, Object> getCurrentUser(String email) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(email);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+        map.put(Constant.RESPONSE_KEY.DATA, toProfile(userOpt.get()));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
 
 }

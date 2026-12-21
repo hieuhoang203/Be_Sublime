@@ -1,47 +1,49 @@
 server:
   port: 8903
+
 logging:
   level:
     org:
       springframework:
         security: DEBUG
-#redis:
-#  redisson:
-#    host: redis://127.0.0.1:6379
-#    connection-pool-size: 10
-#    connection-minimum-idle-size: 5
-#    connect-timeout: 30000
+
 redis:
   redisson:
-    host: rediss://finer-cricket-33711.upstash.io:6379
+    host: ${REDIS_HOST:rediss://finer-cricket-33711.upstash.io:6379}
     connection-pool-size: 10
     connection-minimum-idle-size: 5
     connect-timeout: 10000
-    password: AYOvAAIncDEyMmEyMzI0YjM5NmY0Yzk0OTgwNThkOWI3MTg5NjAwNnAxMzM3MTE
+    password: ${REDIS_PASSWORD:}
+
+jwt:
+  secret: ${JWT_SECRET:ChangeThisJwtSecretKeyInProductionToAtLeast256Bits!}
+  expiration-ms: 86400000
+
+supabase:
+  url: ${SUPABASE_URL:https://nljfbstrrclbsezwdwwm.supabase.co}
+  publishable-key: ${SUPABASE_PUBLISHABLE_KEY:}
+  secret-key: ${SUPABASE_SECRET_KEY:}
+  jwks-url: ${SUPABASE_JWKS_URL:https://nljfbstrrclbsezwdwwm.supabase.co/auth/v1/.well-known/jwks.json}
 
 spring:
+  config:
+    import: optional:classpath:application-secret.yml
   application:
     name: MusicApp
   datasource:
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    # Data test from company
-    username: root
-    password: 08092003
-    url: jdbc:mysql://localhost:3306/sublime
-    # Data test from house
-    #    username: unpsnrlgyfso2rer
-    #    password: kOlSLR7VlFfUOxIw751M
-    #    url: jdbc:mysql://bqjwzjflx1ofrecsasko-mysql.services.clever-cloud.com:3306/bqjwzjflx1ofrecsasko
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USERNAME:postgres.nljfbstrrclbsezwdwwm}
+    password: ${DB_PASSWORD:}
+    url: ${DB_URL:jdbc:postgresql://aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require}
     sql:
       init:
         encoding: UTF-8
   jpa:
     hibernate:
-      ddl-auto: none
+      ddl-auto: update
     properties:
       hibernate:
         globally_quoted_identifiers: true
-        dialect: org.hibernate.dialect.MySQL8Dialect
     show-sql: true
   servlet:
     multipart:
@@ -51,8 +53,8 @@ spring:
   mail:
     host: smtp.gmail.com
     port: 587
-    username: hieuhv203@gmail.com
-    password: npnm hfzj ufhr tksj
+    username: ${MAIL_USERNAME:hieuhv203@gmail.com}
+    password: ${MAIL_PASSWORD:}
     properties:
       mail:
         transport:

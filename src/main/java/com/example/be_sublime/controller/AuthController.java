@@ -1,12 +1,14 @@
 package com.example.be_sublime.controller;
 
 import com.example.be_sublime.common.ResponseData;
+import com.example.be_sublime.request.LoginRequest;
 import com.example.be_sublime.request.RegisterRequest;
 import com.example.be_sublime.service.UserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,15 +17,28 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping(value = "/api")
 @RequiredArgsConstructor
-@CrossOrigin("*")
 public class AuthController {
 
     private final UserService userService;
 
-    @SuppressWarnings("rawtypes")
-    @PostMapping(value = "/register")
-    public ResponseEntity<ResponseData> register(@Valid @RequestBody RegisterRequest registerRequest) {
-        return ResponseEntity.ok((ResponseData) userService.registerUser(registerRequest));
+    @PostMapping(value = {"/auth/register", "/register"})
+    public ResponseEntity<ResponseData<Object>> register(@Valid @RequestBody RegisterRequest registerRequest) {
+        return ResponseEntity.ok(ResponseData.createResponse(userService.registerUser(registerRequest)));
+    }
+
+    @PostMapping(value = {"/auth/login", "/login"})
+    public ResponseEntity<ResponseData<Object>> login(@Valid @RequestBody LoginRequest loginRequest) {
+        return ResponseEntity.ok(ResponseData.createResponse(userService.loginUser(loginRequest, false)));
+    }
+
+    @PostMapping(value = "/auth/admin/login")
+    public ResponseEntity<ResponseData<Object>> adminLogin(@Valid @RequestBody LoginRequest loginRequest) {
+        return ResponseEntity.ok(ResponseData.createResponse(userService.loginUser(loginRequest, true)));
+    }
+
+    @GetMapping(value = "/auth/me")
+    public ResponseEntity<ResponseData<Object>> me(Authentication authentication) {
+        return ResponseEntity.ok(ResponseData.createResponse(userService.getCurrentUser(authentication.getName())));
     }
 
 }

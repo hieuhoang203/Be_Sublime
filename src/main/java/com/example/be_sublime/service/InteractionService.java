@@ -1,0 +1,411 @@
+package com.example.be_sublime.service;
+
+import com.example.be_sublime.common.Constant;
+import com.example.be_sublime.common.Message;
+import com.example.be_sublime.common.Result;
+import com.example.be_sublime.entity.Follow;
+import com.example.be_sublime.entity.Genre;
+import com.example.be_sublime.entity.GenreSong;
+import com.example.be_sublime.entity.LikedSong;
+import com.example.be_sublime.entity.RecentSearch;
+import com.example.be_sublime.entity.RecentSong;
+import com.example.be_sublime.entity.Song;
+import com.example.be_sublime.entity.SongMoment;
+import com.example.be_sublime.entity.User;
+import com.example.be_sublime.repository.FollowRepository;
+import com.example.be_sublime.repository.GenreRepository;
+import com.example.be_sublime.repository.GenreSongRepository;
+import com.example.be_sublime.repository.LikedSongRepository;
+import com.example.be_sublime.repository.OwnRepository;
+import com.example.be_sublime.repository.RecentSearchRepository;
+import com.example.be_sublime.repository.RecentSongRepository;
+import com.example.be_sublime.repository.SongMomentRepository;
+import com.example.be_sublime.repository.SongRepository;
+import com.example.be_sublime.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+@Service
+@RequiredArgsConstructor
+public class InteractionService {
+
+    private final UserRepository userRepository;
+    private final SongRepository songRepository;
+    private final LikedSongRepository likedSongRepository;
+    private final FollowRepository followRepository;
+    private final SongMomentRepository songMomentRepository;
+    private final RecentSongRepository recentSongRepository;
+    private final RecentSearchRepository recentSearchRepository;
+    private final GenreRepository genreRepository;
+    private final GenreSongRepository genreSongRepository;
+    private final OwnRepository ownRepository;
+
+    private Map<String, Object> songToMap(Song song, String currentUserId) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("id", song.getId());
+        m.put("name", song.getName());
+        m.put("audio", song.getAudio());
+        m.put("avatar", song.getAvatar());
+        m.put("duration", song.getDuration() != null ? song.getDuration() : 0);
+        m.put("description", song.getDescription());
+        m.put("lyrics", song.getLyrics());
+        m.put("releaseDate", song.getReleaseDate());
+        m.put("status", song.getStatus());
+
+        var owners = ownRepository.findBySongId(song.getId());
+        User artist = owners.isEmpty() ? null : owners.get(0).getUser();
+        String artistName = artist != null
+                ? (artist.getStageName() != null && !artist.getStageName().isBlank()
+                ? artist.getStageName()
+                : (artist.getFirstName() + " " + artist.getLastName()).trim())
+                : "Unknown Artist";
+        m.put("artistId", artist != null ? artist.getId() : null);
+        m.put("artistName", artistName);
+
+        var genres = genreSongRepository.findBySongId(song.getId());
+        Genre genre = genres.isEmpty() ? null : genres.get(0).getGenre();
+        m.put("genreName", genre != null ? genre.getName() : null);
+        m.put("albumName", song.getAlbum() != null ? song.getAlbum().getName() : "Single");
+        m.put("isLiked", currentUserId != null && likedSongRepository.existsByUserIdAndSongId(currentUserId, song.getId()));
+        return m;
+    }
+
+    @Transactional
+    public Map<Object, Object> toggleLike(String songId, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        Optional<Song> songOpt = songRepository.findById(songId);
+        if (userOpt.isEmpty() || songOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.SONG_DOES_NOT_EXIST.getCode(), Message.SONG_DOES_NOT_EXIST.getMessage()));
+            return map;
+        }
+
+        User user = userOpt.get();
+        Optional<LikedSong> existing = likedSongRepository.findByUserIdAndSongId(user.getId(), songId);
+        boolean liked;
+        if (existing.isPresent()) {
+            likedSongRepository.delete(existing.get());
+            liked = false;
+        } else {
+            LikedSong ls = LikedSong.builder()
+                    .user(user)
+                    .song(songOpt.get())
+                    .status((byte) 1)
+                    .createdBy(user.getId())
+                    .createdDate(new Timestamp(System.currentTimeMillis()))
+                    .build();
+            likedSongRepository.save(ls);
+            liked = true;
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("songId", songId);
+        data.put("liked", liked);
+        map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getLikedSongs(String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+        User user = userOpt.get();
+        List<Map<String, Object>> songs = likedSongRepository.findByUserIdOrderByCreatedDateDesc(user.getId())
+                .stream()
+                .map(LikedSong::getSong)
+                .filter(Objects::nonNull)
+                .map(s -> songToMap(s, user.getId()))
+                .toList();
+
+        map.put(Constant.RESPONSE_KEY.DATA, songs);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> toggleFollow(String artistId, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        Optional<User> artistOpt = userRepository.findById(artistId);
+        if (userOpt.isEmpty() || artistOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.AUTHOR_DOES_NOT_EXIST.getCode(), Message.AUTHOR_DOES_NOT_EXIST.getMessage()));
+            return map;
+        }
+
+        User user = userOpt.get();
+        Optional<Follow> existing = followRepository.findByUserIdAndIdolId(user.getId(), artistId);
+        boolean following;
+        if (existing.isPresent()) {
+            followRepository.delete(existing.get());
+            following = false;
+        } else {
+            Follow f = Follow.builder()
+                    .user(user)
+                    .idol(artistOpt.get())
+                    .status((byte) 1)
+                    .createdBy(user.getId())
+                    .createdDate(new Timestamp(System.currentTimeMillis()))
+                    .build();
+            followRepository.save(f);
+            following = true;
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("artistId", artistId);
+        data.put("following", following);
+        data.put("followerCount", followRepository.countByIdolId(artistId));
+        map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getSongMoments(String songId) {
+        Map<Object, Object> map = new HashMap<>();
+        List<Map<String, Object>> moments = songMomentRepository.findBySongIdOrderByTimestampSecondsAsc(songId)
+                .stream()
+                .map(m -> {
+                    Map<String, Object> dto = new HashMap<>();
+                    dto.put("id", m.getId());
+                    dto.put("timestampSeconds", m.getTimestampSeconds());
+                    dto.put("content", m.getContent());
+                    dto.put("emoji", m.getEmoji());
+                    dto.put("createdDate", m.getCreatedDate());
+                    User u = m.getUser();
+                    dto.put("userName", u != null
+                            ? (u.getStageName() != null && !u.getStageName().isBlank()
+                            ? u.getStageName()
+                            : (u.getFirstName() + " " + u.getLastName()).trim())
+                            : "Listener");
+                    return dto;
+                })
+                .toList();
+
+        map.put(Constant.RESPONSE_KEY.DATA, moments);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> addSongMoment(String songId, Integer timestampSeconds, String content, String emoji, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        Optional<Song> songOpt = songRepository.findById(songId);
+        if (userOpt.isEmpty() || songOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.SONG_DOES_NOT_EXIST.getCode(), Message.SONG_DOES_NOT_EXIST.getMessage()));
+            return map;
+        }
+        if (content == null || content.trim().isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR400", "Moment comment cannot be blank."));
+            return map;
+        }
+
+        User user = userOpt.get();
+        SongMoment saved = songMomentRepository.save(SongMoment.builder()
+                .song(songOpt.get())
+                .user(user)
+                .timestampSeconds(timestampSeconds != null && timestampSeconds >= 0 ? timestampSeconds : 0)
+                .content(content.trim())
+                .emoji(emoji != null && !emoji.isBlank() ? emoji.trim() : "🔥")
+                .createdDate(new Timestamp(System.currentTimeMillis()))
+                .build());
+
+        Map<String, Object> dto = new HashMap<>();
+        dto.put("id", saved.getId());
+        dto.put("timestampSeconds", saved.getTimestampSeconds());
+        dto.put("content", saved.getContent());
+        dto.put("emoji", saved.getEmoji());
+        dto.put("createdDate", saved.getCreatedDate());
+        dto.put("userName", user.getStageName() != null && !user.getStageName().isBlank()
+                ? user.getStageName()
+                : (user.getFirstName() + " " + user.getLastName()).trim());
+
+        map.put(Constant.RESPONSE_KEY.DATA, dto);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> recordPlay(String songId, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<Song> songOpt = songRepository.findById(songId);
+        if (songOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.SONG_DOES_NOT_EXIST.getCode(), Message.SONG_DOES_NOT_EXIST.getMessage()));
+            return map;
+        }
+
+        if (userEmail != null) {
+            userRepository.findByEmailIgnoreCase(userEmail).ifPresent(user -> {
+                recentSongRepository.save(RecentSong.builder()
+                        .user(user)
+                        .song(songOpt.get())
+                        .status((byte) 1)
+                        .createdBy(user.getId())
+                        .createdDate(new Timestamp(System.currentTimeMillis()))
+                        .build());
+            });
+        }
+
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("songId", songId, "recorded", true));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> searchAll(String query, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        String q = query != null ? query.trim().toLowerCase() : "";
+
+        String currentUserId = userEmail != null
+                ? userRepository.findByEmailIgnoreCase(userEmail).map(User::getId).orElse(null)
+                : null;
+
+        if (!q.isEmpty() && currentUserId != null) {
+            userRepository.findById(currentUserId).ifPresent(u -> recentSearchRepository.save(
+                    RecentSearch.builder()
+                            .user(u)
+                            .value(query.trim())
+                            .status((byte) 1)
+                            .createdBy(u.getId())
+                            .createdDate(new Timestamp(System.currentTimeMillis()))
+                            .build()
+            ));
+        }
+
+        List<Map<String, Object>> matchedSongs = songRepository
+                .findByStatusOrderByCreatedDateDesc(Constant.StatusSong.APPROVED)
+                .stream()
+                .map(s -> songToMap(s, currentUserId))
+                .filter(s -> q.isEmpty()
+                        || String.valueOf(s.get("name")).toLowerCase().contains(q)
+                        || String.valueOf(s.get("artistName")).toLowerCase().contains(q)
+                        || String.valueOf(s.getOrDefault("genreName", "")).toLowerCase().contains(q))
+                .toList();
+
+        List<Map<String, Object>> matchedArtists = userRepository
+                .findByRoleIgnoreCaseOrderByCreatedDateDesc(Constant.Role.ARTIST.name())
+                .stream()
+                .filter(a -> Objects.equals(a.getStatus(), Constant.StatusUser.ACTIVE))
+                .filter(a -> {
+                    String label = ((a.getStageName() != null ? a.getStageName() : "") + " " + a.getFirstName() + " " + a.getLastName()).toLowerCase();
+                    return q.isEmpty() || label.contains(q);
+                })
+                .map(a -> {
+                    Map<String, Object> dto = new HashMap<>();
+                    dto.put("id", a.getId());
+                    dto.put("name", a.getStageName() != null && !a.getStageName().isBlank() ? a.getStageName() : (a.getFirstName() + " " + a.getLastName()).trim());
+                    dto.put("avatar", a.getAvatar());
+                    dto.put("followers", followRepository.countByIdolId(a.getId()));
+                    return dto;
+                })
+                .toList();
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("songs", matchedSongs);
+        data.put("artists", matchedArtists);
+        data.put("genres", genreRepository.findAllByOrderByCreatedDateDesc());
+        map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> generateMoodPlaylist(String prompt, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        String p = prompt != null ? prompt.trim().toLowerCase() : "";
+        String currentUserId = userEmail != null
+                ? userRepository.findByEmailIgnoreCase(userEmail).map(User::getId).orElse(null)
+                : null;
+
+        List<Map<String, Object>> allApproved = songRepository
+                .findByStatusOrderByCreatedDateDesc(Constant.StatusSong.APPROVED)
+                .stream()
+                .map(s -> songToMap(s, currentUserId))
+                .toList();
+
+        // Simple smart keyword matching across title, description, lyrics, genre
+        List<String> keywords = new ArrayList<>();
+        for (String token : p.split("\\s+")) {
+            if (token.length() >= 2) keywords.add(token);
+        }
+
+        List<Map<String, Object>> matched = allApproved.stream()
+                .filter(s -> {
+                    if (keywords.isEmpty()) return true;
+                    String haystack = (s.get("name") + " " + s.getOrDefault("description", "") + " "
+                            + s.getOrDefault("lyrics", "") + " " + s.getOrDefault("genreName", "")).toLowerCase();
+                    return keywords.stream().anyMatch(haystack::contains);
+                })
+                .toList();
+
+        // Fallback to all approved songs if no direct keyword match so user always gets a playable vibe mix
+        List<Map<String, Object>> finalTracks = matched.isEmpty() ? allApproved : matched;
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("prompt", prompt);
+        data.put("title", p.isEmpty() ? "Sublime Instant Mix" : "Mood Mix: " + prompt.trim());
+        data.put("tracks", finalTracks);
+        map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getSoundDna(String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+        User user = userOpt.get();
+        List<LikedSong> liked = likedSongRepository.findByUserIdOrderByCreatedDateDesc(user.getId());
+        List<RecentSong> recent = recentSongRepository.findTop20ByUserIdOrderByCreatedDateDesc(user.getId());
+
+        Map<String, Integer> genreCounts = new LinkedHashMap<>();
+        for (RecentSong rs : recent) {
+            if (rs.getSong() == null) continue;
+            for (GenreSong gs : genreSongRepository.findBySongId(rs.getSong().getId())) {
+                if (gs.getGenre() != null) {
+                    genreCounts.merge(gs.getGenre().getName(), 1, Integer::sum);
+                }
+            }
+        }
+        for (LikedSong ls : liked) {
+            if (ls.getSong() == null) continue;
+            for (GenreSong gs : genreSongRepository.findBySongId(ls.getSong().getId())) {
+                if (gs.getGenre() != null) {
+                    genreCounts.merge(gs.getGenre().getName(), 2, Integer::sum);
+                }
+            }
+        }
+
+        Map<String, Object> dna = new HashMap<>();
+        dna.put("userName", user.getStageName() != null && !user.getStageName().isBlank()
+                ? user.getStageName()
+                : (user.getFirstName() + " " + user.getLastName()).trim());
+        dna.put("likedCount", liked.size());
+        dna.put("recentPlaysCount", recent.size());
+        dna.put("followingCount", followRepository.findByUserIdOrderByCreatedDateDesc(user.getId()).size());
+        dna.put("topGenres", genreCounts);
+        map.put(Constant.RESPONSE_KEY.DATA, dna);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+}

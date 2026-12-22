@@ -34,6 +34,8 @@ public class User implements Serializable {
 
     private String stageName;
 
+    private String avatar;
+
     private String bio;
 
     private Boolean gender;

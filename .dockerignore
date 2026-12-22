@@ -1,0 +1,10 @@
+target/
+.git/
+.gitignore
+.idea/
+.vscode/
+.env
+.env.*
+src/main/resources/application-secret.yml
+docker-compose.yml
+*.md

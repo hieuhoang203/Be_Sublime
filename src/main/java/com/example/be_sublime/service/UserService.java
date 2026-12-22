@@ -3,6 +3,8 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.config.email.ResendMailService;
+import com.example.be_sublime.config.redis.RedisService;
 import com.example.be_sublime.config.security.JwtService;
 import com.example.be_sublime.entity.User;
 import com.example.be_sublime.repository.UserRepository;
@@ -28,6 +30,8 @@ public class UserService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final RedisService redisService;
+    private final ResendMailService resendMailService;
 
     private static final String EMAIL_REGEX = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
     private static final String PASSWORD_REGEX = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}$";
@@ -107,6 +111,9 @@ public class UserService {
             saved.setCreatedBy(saved.getId());
             userRepository.save(saved);
 
+            String displayName = stageName != null ? stageName : (saved.getFirstName() + " " + saved.getLastName()).trim();
+            resendMailService.sendWelcome(saved.getEmail(), displayName, Constant.Role.ARTIST.name().equals(normalizedRole));
+
             String token = Objects.equals(status, Constant.StatusUser.ACTIVE)
                     ? jwtService.generateToken(saved.getId(), saved.getEmail(), saved.getRole())
                     : null;
@@ -177,6 +184,56 @@ public class UserService {
             return map;
         }
         map.put(Constant.RESPONSE_KEY.DATA, toProfile(userOpt.get()));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    public Map<Object, Object> sendForgotPasswordOtp(String email) {
+        Map<Object, Object> map = new HashMap<>();
+        String normalized = email != null ? email.trim().toLowerCase() : "";
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(normalized);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+
+        String otp = String.format("%06d", new java.security.SecureRandom().nextInt(1_000_000));
+        redisService.setOTP(normalized, otp);
+        User user = userOpt.get();
+        String name = (user.getFirstName() + " " + user.getLastName()).trim();
+        resendMailService.sendOtp(normalized, name.isEmpty() ? "there" : name, otp);
+
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("email", normalized, "sent", true));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    public Map<Object, Object> resetPasswordWithOtp(String email, String otp, String newPassword) {
+        Map<Object, Object> map = new HashMap<>();
+        String normalized = email != null ? email.trim().toLowerCase() : "";
+        String storedOtp = redisService.getOTP(normalized);
+        if (storedOtp == null || !storedOtp.equals(otp != null ? otp.trim() : "")) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR400", "Invalid or expired OTP code."));
+            return map;
+        }
+        if (newPassword == null || !newPassword.matches(PASSWORD_REGEX)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PASSWORD_FORMAT.getCode(), "Password must be at least 8 characters with uppercase, lowercase, and a number."));
+            return map;
+        }
+
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(normalized);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+
+        User user = userOpt.get();
+        user.setPassword(passwordEncoder.encode(newPassword));
+        user.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
+        userRepository.save(user);
+        redisService.clearOTP(normalized);
+
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("reset", true));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }

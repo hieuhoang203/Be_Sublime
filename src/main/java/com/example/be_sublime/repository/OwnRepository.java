@@ -1,9 +1,18 @@
 package com.example.be_sublime.repository;
 
-import com.example.be_sublime.entity.Follow;
+import com.example.be_sublime.entity.Own;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
+
 @Repository
-public interface OwnRepository extends JpaRepository<Follow, String> {
+public interface OwnRepository extends JpaRepository<Own, String> {
+
+    List<Own> findByUserId(String userId);
+
+    List<Own> findBySongId(String songId);
+
+    void deleteBySongId(String songId);
+
 }

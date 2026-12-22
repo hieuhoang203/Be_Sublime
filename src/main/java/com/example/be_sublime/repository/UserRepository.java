@@ -18,4 +18,8 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     boolean existsByEmailIgnoreCase(String email);
 
+    List<User> findAllByOrderByCreatedDateDesc();
+
+    List<User> findByRoleIgnoreCaseOrderByCreatedDateDesc(String role);
+
 }

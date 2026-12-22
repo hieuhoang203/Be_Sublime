@@ -11,7 +11,17 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AuthResponse {
 
+    /** Access token (12h) */
+    private String accessToken;
+
+    /** Refresh token (7d) */
+    private String refreshToken;
+
+    /** Backward-compatible alias for accessToken */
     private String token;
+
+    /** Access token lifetime in seconds (43200 = 12h) */
+    private Long expiresIn;
 
     private UserProfile user;
 

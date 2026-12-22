@@ -41,6 +41,17 @@ public class AuthController {
         return ResponseEntity.ok(ResponseData.createResponse(userService.getCurrentUser(authentication.getName())));
     }
 
+    @PostMapping(value = "/auth/refresh")
+    public ResponseEntity<ResponseData<Object>> refresh(@RequestBody java.util.Map<String, String> body) {
+        return ResponseEntity.ok(ResponseData.createResponse(userService.refreshAccessToken(body.get("refreshToken"))));
+    }
+
+    @PostMapping(value = "/auth/logout")
+    public ResponseEntity<ResponseData<Object>> logout(Authentication authentication) {
+        String email = authentication != null ? authentication.getName() : null;
+        return ResponseEntity.ok(ResponseData.createResponse(userService.logoutUser(email)));
+    }
+
     @PostMapping(value = "/auth/forgot-password")
     public ResponseEntity<ResponseData<Object>> forgotPassword(@RequestBody java.util.Map<String, String> body) {
         return ResponseEntity.ok(ResponseData.createResponse(userService.sendForgotPasswordOtp(body.get("email"))));

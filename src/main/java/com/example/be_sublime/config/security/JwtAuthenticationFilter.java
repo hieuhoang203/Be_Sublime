@@ -32,7 +32,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
-            if (jwtService.isTokenValid(token)
+            if (jwtService.isAccessTokenValid(token)
                     && SecurityContextHolder.getContext().getAuthentication() == null) {
                 Claims claims = jwtService.parseClaims(token);
                 String email = claims.getSubject();

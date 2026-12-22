@@ -21,7 +21,8 @@ redis:
 
 jwt:
   secret: ${JWT_SECRET:ChangeThisJwtSecretKeyInProductionToAtLeast256Bits!}
-  expiration-ms: 86400000
+  access-expiration-ms: 43200000
+  refresh-expiration-ms: 604800000
 
 supabase:
   url: ${SUPABASE_URL:https://nljfbstrrclbsezwdwwm.supabase.co}

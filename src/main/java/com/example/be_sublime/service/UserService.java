@@ -11,6 +11,7 @@ import com.example.be_sublime.repository.UserRepository;
 import com.example.be_sublime.request.LoginRequest;
 import com.example.be_sublime.request.RegisterRequest;
 import com.example.be_sublime.response.AuthResponse;
+import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -46,6 +47,19 @@ public class UserService {
                 .email(user.getEmail())
                 .role(user.getRole())
                 .status(user.getStatus())
+                .build();
+    }
+
+    private AuthResponse buildAuthResponse(User user) {
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail(), user.getRole());
+        String refreshToken = jwtService.generateRefreshToken(user.getId(), user.getEmail(), user.getRole());
+        redisService.setRefreshToken(user.getId(), refreshToken);
+        return AuthResponse.builder()
+                .accessToken(accessToken)
+                .refreshToken(refreshToken)
+                .token(accessToken)
+                .expiresIn(jwtService.getAccessExpirationSeconds())
+                .user(toProfile(user))
                 .build();
     }
 
@@ -115,14 +129,14 @@ public class UserService {
             String displayName = stageName != null ? stageName : (saved.getFirstName() + " " + saved.getLastName()).trim();
             resendMailService.sendWelcome(saved.getEmail(), displayName, Constant.Role.ARTIST.name().equals(normalizedRole));
 
-            String token = Objects.equals(status, Constant.StatusUser.ACTIVE)
-                    ? jwtService.generateToken(saved.getId(), saved.getEmail(), saved.getRole())
-                    : null;
-
-            AuthResponse authResponse = AuthResponse.builder()
-                    .token(token)
-                    .user(toProfile(saved))
-                    .build();
+            AuthResponse authResponse = Objects.equals(status, Constant.StatusUser.ACTIVE)
+                    ? buildAuthResponse(saved)
+                    : AuthResponse.builder()
+                            .token(null)
+                            .accessToken(null)
+                            .refreshToken(null)
+                            .user(toProfile(saved))
+                            .build();
 
             map.put(Constant.RESPONSE_KEY.DATA, authResponse);
             map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
@@ -166,13 +180,63 @@ public class UserService {
             return map;
         }
 
-        String token = jwtService.generateToken(user.getId(), user.getEmail(), user.getRole());
-        AuthResponse authResponse = AuthResponse.builder()
-                .token(token)
-                .user(toProfile(user))
-                .build();
+        AuthResponse authResponse = buildAuthResponse(user);
 
         map.put(Constant.RESPONSE_KEY.DATA, authResponse);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    public Map<Object, Object> refreshAccessToken(String refreshToken) {
+        Map<Object, Object> map = new HashMap<>();
+        if (refreshToken == null || refreshToken.isBlank() || !jwtService.isRefreshTokenValid(refreshToken)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR401", "Invalid or expired refresh token."));
+            return map;
+        }
+
+        try {
+            Claims claims = jwtService.parseClaims(refreshToken);
+            String email = claims.getSubject();
+            String userId = claims.get("userId", String.class);
+
+            if (userId != null) {
+                String stored = redisService.getRefreshToken(userId);
+                if (stored != null && !stored.equals(refreshToken)) {
+                    map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR401", "Refresh token has been revoked."));
+                    return map;
+                }
+            }
+
+            Optional<User> userOpt = userRepository.findByEmailIgnoreCase(email);
+            if (userOpt.isEmpty()) {
+                map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+                return map;
+            }
+
+            User user = userOpt.get();
+            if (!Objects.equals(user.getStatus(), Constant.StatusUser.ACTIVE)) {
+                map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.CANNOT_LOG_IN.getCode(), "Account is not active."));
+                return map;
+            }
+
+            // Rotate refresh token and issue a fresh 12h access token + 7d refresh token
+            AuthResponse authResponse = buildAuthResponse(user);
+            map.put(Constant.RESPONSE_KEY.DATA, authResponse);
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        } catch (Exception e) {
+            log.warn("Failed to refresh token: {}", e.getMessage());
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR401", "Invalid or expired refresh token."));
+        }
+        return map;
+    }
+
+    public Map<Object, Object> logoutUser(String email) {
+        Map<Object, Object> map = new HashMap<>();
+        if (email != null && !email.isBlank()) {
+            userRepository.findByEmailIgnoreCase(email)
+                    .ifPresent(user -> redisService.clearRefreshToken(user.getId()));
+        }
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("loggedOut", true));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }

@@ -19,6 +19,8 @@ public class RedisService {
     final String USER_SESSION_KEY = "SESSION_CUS_ID_MAP";
     final String CHECKSUM_MAP = "CHECK_SUM_MAP";
     final String OTP_MAP = "OTP_MAP";
+    final String REFRESH_TOKEN_MAP = "REFRESH_TOKEN_MAP";
+    final long REFRESH_TOKEN_DAYS = 7;
     private final RedissonClient client;
 
 //    public void setSession(String sessionId, SessionData sessionData) {
@@ -91,6 +93,31 @@ public class RedisService {
     public String getOTP(String key) {
         RMapCache<String, String> otpMap = client.getMapCache(OTP_MAP);
         return otpMap.get(key);
+    }
+
+    public void setRefreshToken(String userId, String refreshToken) {
+        try {
+            RMapCache<String, String> map = client.getMapCache(REFRESH_TOKEN_MAP);
+            map.put(userId, refreshToken, REFRESH_TOKEN_DAYS, TimeUnit.DAYS);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public String getRefreshToken(String userId) {
+        try {
+            RMapCache<String, String> map = client.getMapCache(REFRESH_TOKEN_MAP);
+            return map.get(userId);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public void clearRefreshToken(String userId) {
+        try {
+            RMapCache<String, String> map = client.getMapCache(REFRESH_TOKEN_MAP);
+            map.remove(userId);
+        } catch (Exception ignored) {
+        }
     }
 
 }

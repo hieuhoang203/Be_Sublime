@@ -2,6 +2,7 @@ package com.example.be_sublime.config.security;
 
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.config.email.ResendMailService;
+import com.example.be_sublime.config.redis.RedisService;
 import com.example.be_sublime.entity.User;
 import com.example.be_sublime.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,6 +32,7 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
 
     private final UserRepository userRepository;
     private final JwtService jwtService;
+    private final RedisService redisService;
     private final PasswordEncoder passwordEncoder;
     private final ResendMailService resendMailService;
 
@@ -109,9 +111,14 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
             resendMailService.sendWelcome(user.getEmail(), firstName, false);
         }
 
-        String token = jwtService.generateToken(user.getId(), user.getEmail(), user.getRole());
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getEmail(), user.getRole());
+        String refreshToken = jwtService.generateRefreshToken(user.getId(), user.getEmail(), user.getRole());
+        redisService.setRefreshToken(user.getId(), refreshToken);
+
         String base = frontendUrl.endsWith("/") ? frontendUrl.substring(0, frontendUrl.length() - 1) : frontendUrl;
-        String targetUrl = base + "/oauth2/callback?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
+        String targetUrl = base + "/oauth2/callback?accessToken=" + URLEncoder.encode(accessToken, StandardCharsets.UTF_8)
+                + "&refreshToken=" + URLEncoder.encode(refreshToken, StandardCharsets.UTF_8)
+                + "&token=" + URLEncoder.encode(accessToken, StandardCharsets.UTF_8);
 
         log.info("OAuth2 login succeeded for {} (role: {})", user.getEmail(), user.getRole());
         getRedirectStrategy().sendRedirect(request, response, targetUrl);

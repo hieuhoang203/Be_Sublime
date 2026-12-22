@@ -43,11 +43,27 @@ spring:
     import: optional:classpath:application-secret.yml
   application:
     name: MusicApp
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID:placeholder-google-client-id}
+            client-secret: ${GOOGLE_CLIENT_SECRET:placeholder-google-client-secret}
+            scope:
+              - email
+              - profile
+          facebook:
+            client-id: ${FACEBOOK_CLIENT_ID:placeholder-facebook-client-id}
+            client-secret: ${FACEBOOK_CLIENT_SECRET:placeholder-facebook-client-secret}
+            scope:
+              - email
+              - public_profile
   datasource:
     driver-class-name: org.postgresql.Driver
     username: ${DB_USERNAME:postgres.nljfbstrrclbsezwdwwm}
     password: ${DB_PASSWORD:}
-    url: ${DB_URL:jdbc:postgresql://aws-0-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require}
+    url: ${DB_URL:jdbc:postgresql://aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require}
     sql:
       init:
         encoding: UTF-8

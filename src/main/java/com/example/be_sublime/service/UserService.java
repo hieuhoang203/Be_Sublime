@@ -42,6 +42,7 @@ public class UserService {
                 .firstName(user.getFirstName())
                 .lastName(user.getLastName())
                 .stageName(user.getStageName())
+                .avatar(user.getAvatar())
                 .email(user.getEmail())
                 .role(user.getRole())
                 .status(user.getStatus())

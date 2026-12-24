@@ -28,6 +28,11 @@ public class AdminUserController {
         return ResponseEntity.ok(ResponseData.createResponse(adminUserService.getUsers(role, status)));
     }
 
+    @GetMapping("/{id}/detail")
+    public ResponseEntity<ResponseData<Object>> getUserDetail(@PathVariable String id) {
+        return ResponseEntity.ok(ResponseData.createResponse(adminUserService.getUserDetail(id)));
+    }
+
     @PatchMapping("/{id}/status")
     public ResponseEntity<ResponseData<Object>> updateStatus(
             @PathVariable String id,

@@ -141,6 +141,90 @@ public class SongService {
         return map;
     }
 
+    @Transactional
+    public Map<Object, Object> updateSongByArtist(String songId, SongRequest request, String actorEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<Song> songOpt = songRepository.findById(songId);
+        if (songOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.SONG_DOES_NOT_EXIST.getCode(), Message.SONG_DOES_NOT_EXIST.getMessage()));
+            return map;
+        }
+
+        Optional<User> actorOpt = userRepository.findByEmailIgnoreCase(actorEmail);
+        if (actorOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+
+        User actor = actorOpt.get();
+        boolean ownsSong = ownRepository.findBySongId(songId).stream()
+                .anyMatch(o -> o.getUser() != null && o.getUser().getId().equals(actor.getId()));
+        if (!ownsSong && !Constant.Role.ADMIN.name().equalsIgnoreCase(actor.getRole())) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PERMISSION.getCode(), "You do not have permission to edit this track."));
+            return map;
+        }
+
+        Song song = songOpt.get();
+        if (!Objects.equals(song.getStatus(), Constant.StatusSong.PENDING)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR400", "Only pending tracks (before admin approval) can be edited."));
+            return map;
+        }
+
+        if (request.getName() != null && !request.getName().trim().isEmpty()) {
+            song.setName(request.getName().trim());
+        }
+        if (request.getAudio() != null && !request.getAudio().trim().isEmpty()) {
+            song.setAudio(request.getAudio().trim());
+        }
+        if (request.getAvatar() != null) {
+            song.setAvatar(request.getAvatar().trim().isEmpty() ? null : request.getAvatar().trim());
+        }
+        if (request.getDuration() != null && request.getDuration() >= 0) {
+            song.setDuration(request.getDuration());
+        }
+        if (request.getDescription() != null) {
+            song.setDescription(request.getDescription().trim());
+        }
+        if (request.getLyrics() != null) {
+            song.setLyrics(request.getLyrics());
+        }
+        if (request.getReleaseDate() != null) {
+            song.setReleaseDate(request.getReleaseDate());
+        }
+        if (request.getAlbumId() != null) {
+            if (request.getAlbumId().isBlank()) {
+                song.setAlbum(null);
+            } else {
+                albumRepository.findById(request.getAlbumId()).ifPresent(song::setAlbum);
+            }
+        }
+
+        Timestamp now = new Timestamp(System.currentTimeMillis());
+        song.setUpdatedBy(actor.getId());
+        song.setUpdatedDate(now);
+        Song saved = songRepository.save(song);
+
+        if (request.getGenreId() != null) {
+            genreSongRepository.deleteBySongId(songId);
+            if (!request.getGenreId().isBlank()) {
+                genreRepository.findById(request.getGenreId()).ifPresent(genre -> {
+                    GenreSong gs = GenreSong.builder()
+                            .genre(genre)
+                            .song(saved)
+                            .status((byte) 1)
+                            .createdBy(actor.getId())
+                            .createdDate(now)
+                            .build();
+                    genreSongRepository.save(gs);
+                });
+            }
+        }
+
+        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
     @Transactional(readOnly = true)
     public Map<Object, Object> getMySongs(String artistEmail) {
         Map<Object, Object> map = new HashMap<>();

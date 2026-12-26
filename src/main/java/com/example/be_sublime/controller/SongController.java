@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -42,6 +43,17 @@ public class SongController {
     @GetMapping("/artist/songs/my")
     public ResponseEntity<ResponseData<Object>> getMySongs(Authentication authentication) {
         return ResponseEntity.ok(ResponseData.createResponse(songService.getMySongs(authentication.getName())));
+    }
+
+    @PutMapping("/artist/songs/{id}")
+    public ResponseEntity<ResponseData<Object>> updateMyPendingSong(
+            @PathVariable String id,
+            @RequestBody SongRequest request,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                songService.updateSongByArtist(id, request, authentication.getName())
+        ));
     }
 
     @DeleteMapping("/artist/songs/{id}")

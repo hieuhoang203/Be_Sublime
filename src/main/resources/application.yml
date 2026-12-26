@@ -78,8 +78,8 @@ spring:
     show-sql: true
   servlet:
     multipart:
-      max-file-size: 200MB
-      max-request-size: 200MB
+      max-file-size: -1
+      max-request-size: -1
       enabled: true
   mail:
     host: smtp.gmail.com

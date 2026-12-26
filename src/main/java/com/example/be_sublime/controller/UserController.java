@@ -4,6 +4,7 @@ import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.ResponseData;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.config.redis.CacheInvalidationService;
 import com.example.be_sublime.entity.User;
 import com.example.be_sublime.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -25,6 +26,7 @@ import java.util.Optional;
 public class UserController {
 
     private final UserRepository userRepository;
+    private final CacheInvalidationService cacheInvalidationService;
 
     @PutMapping("/profile")
     public ResponseEntity<ResponseData<Object>> updateProfile(
@@ -49,6 +51,7 @@ public class UserController {
         user.setUpdatedBy(user.getId());
         user.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
         User saved = userRepository.save(user);
+        cacheInvalidationService.evictArtistCaches(saved.getId());
 
         Map<String, Object> profile = new HashMap<>();
         profile.put("id", saved.getId());

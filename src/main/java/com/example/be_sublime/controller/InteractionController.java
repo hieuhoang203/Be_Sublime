@@ -5,6 +5,7 @@ import com.example.be_sublime.service.InteractionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,9 +34,12 @@ public class InteractionController {
     }
 
     @GetMapping("/user/liked-songs")
-    public ResponseEntity<ResponseData<Object>> getLikedSongs(Authentication authentication) {
+    public ResponseEntity<ResponseData<Object>> getLikedSongs(
+            @RequestParam(required = false) String q,
+            Authentication authentication
+    ) {
         return ResponseEntity.ok(ResponseData.createResponse(
-                interactionService.getLikedSongs(authentication.getName())
+                interactionService.getLikedSongs(authentication.getName(), q)
         ));
     }
 
@@ -80,10 +84,25 @@ public class InteractionController {
     @GetMapping("/search")
     public ResponseEntity<ResponseData<Object>> search(
             @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "false") boolean saveHistory,
             Authentication authentication
     ) {
         String email = authentication != null ? authentication.getName() : null;
-        return ResponseEntity.ok(ResponseData.createResponse(interactionService.searchAll(q, email)));
+        return ResponseEntity.ok(ResponseData.createResponse(interactionService.searchAll(q, email, saveHistory)));
+    }
+
+    @GetMapping("/search/recent")
+    public ResponseEntity<ResponseData<Object>> getRecentSearches(Authentication authentication) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                interactionService.getRecentSearches(authentication.getName())
+        ));
+    }
+
+    @DeleteMapping("/search/recent")
+    public ResponseEntity<ResponseData<Object>> clearRecentSearches(Authentication authentication) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                interactionService.clearRecentSearches(authentication.getName())
+        ));
     }
 
     @GetMapping("/songs/mood")

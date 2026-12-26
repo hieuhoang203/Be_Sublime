@@ -29,8 +29,10 @@ public class SongController {
 
     // Public: Approved songs for listeners
     @GetMapping("/songs")
-    public ResponseEntity<ResponseData<Object>> getPublicSongs() {
-        return ResponseEntity.ok(ResponseData.createResponse(songService.getPublicApprovedSongs()));
+    public ResponseEntity<ResponseData<Object>> getPublicSongs(
+            @RequestParam(required = false) String q
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(songService.getPublicApprovedSongs(q)));
     }
 
     // Public: Active artists directory (for multi-artist picker & discovery)
@@ -91,8 +93,11 @@ public class SongController {
     }
 
     @GetMapping("/artist/songs/my")
-    public ResponseEntity<ResponseData<Object>> getMySongs(Authentication authentication) {
-        return ResponseEntity.ok(ResponseData.createResponse(songService.getMySongs(authentication.getName())));
+    public ResponseEntity<ResponseData<Object>> getMySongs(
+            @RequestParam(required = false) String q,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(songService.getMySongs(authentication.getName(), q)));
     }
 
     @PutMapping("/artist/songs/{id}")
@@ -117,9 +122,10 @@ public class SongController {
     // Admin: Moderate & manage all songs
     @GetMapping("/admin/songs")
     public ResponseEntity<ResponseData<Object>> getAllSongsForAdmin(
-            @RequestParam(required = false) Byte status
+            @RequestParam(required = false) Byte status,
+            @RequestParam(required = false) String q
     ) {
-        return ResponseEntity.ok(ResponseData.createResponse(songService.getAllSongsForAdmin(status)));
+        return ResponseEntity.ok(ResponseData.createResponse(songService.getAllSongsForAdmin(status, q)));
     }
 
     @PatchMapping("/admin/songs/{id}/status")

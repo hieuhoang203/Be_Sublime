@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -24,8 +25,11 @@ public class PlaylistController {
     private final PlaylistService playlistService;
 
     @GetMapping("/user/playlists")
-    public ResponseEntity<ResponseData<Object>> getMyPlaylists(Authentication authentication) {
-        return ResponseEntity.ok(ResponseData.createResponse(playlistService.getMyPlaylists(authentication.getName())));
+    public ResponseEntity<ResponseData<Object>> getMyPlaylists(
+            @RequestParam(required = false) String q,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(playlistService.getMyPlaylists(authentication.getName(), q)));
     }
 
     @GetMapping("/playlists/{id}")

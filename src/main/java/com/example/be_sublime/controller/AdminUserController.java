@@ -23,9 +23,10 @@ public class AdminUserController {
     @GetMapping
     public ResponseEntity<ResponseData<Object>> getUsers(
             @RequestParam(required = false) String role,
-            @RequestParam(required = false) Byte status
+            @RequestParam(required = false) Byte status,
+            @RequestParam(required = false) String q
     ) {
-        return ResponseEntity.ok(ResponseData.createResponse(adminUserService.getUsers(role, status)));
+        return ResponseEntity.ok(ResponseData.createResponse(adminUserService.getUsers(role, status, q)));
     }
 
     @GetMapping("/{id}/detail")

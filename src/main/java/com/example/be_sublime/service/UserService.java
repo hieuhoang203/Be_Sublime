@@ -163,6 +163,10 @@ public class UserService {
         Map<Object, Object> map = new HashMap<>();
 
         String email = request.getEmail() != null ? request.getEmail().trim().toLowerCase() : "";
+        if (redisService.isRateLimited("login", email, 15, 300)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR429", "Too many login attempts. Please wait a few minutes and try again."));
+            return map;
+        }
         Optional<User> userOpt = userRepository.findByEmailIgnoreCase(email);
 
         if (userOpt.isEmpty() || !passwordEncoder.matches(request.getPassword(), userOpt.get().getPassword())) {
@@ -268,6 +272,10 @@ public class UserService {
     public Map<Object, Object> sendForgotPasswordOtp(String email) {
         Map<Object, Object> map = new HashMap<>();
         String normalized = email != null ? email.trim().toLowerCase() : "";
+        if (redisService.isRateLimited("otp", normalized, 5, 600)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR429", "Too many OTP requests. Please wait a few minutes before requesting another code."));
+            return map;
+        }
         Optional<User> userOpt = userRepository.findByEmailIgnoreCase(normalized);
         if (userOpt.isEmpty()) {
             map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));

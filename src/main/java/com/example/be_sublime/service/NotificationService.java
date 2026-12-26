@@ -4,6 +4,8 @@ import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
 import com.example.be_sublime.config.firebase.FirebaseConfig;
+import com.example.be_sublime.config.redis.CacheInvalidationService;
+import com.example.be_sublime.config.redis.RedisService;
 import com.example.be_sublime.config.websocket.NotificationWebSocketHandler;
 import com.example.be_sublime.entity.Follow;
 import com.example.be_sublime.entity.Notification;
@@ -13,6 +15,7 @@ import com.example.be_sublime.repository.FollowRepository;
 import com.example.be_sublime.repository.NotificationRepository;
 import com.example.be_sublime.repository.UserFcmTokenRepository;
 import com.example.be_sublime.repository.UserRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +28,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,12 +41,16 @@ import java.util.concurrent.CompletableFuture;
 @RequiredArgsConstructor
 public class NotificationService {
 
+    private static final Duration NOTIF_TTL = Duration.ofMinutes(2);
+
     private final NotificationRepository notificationRepository;
     private final UserFcmTokenRepository fcmTokenRepository;
     private final UserRepository userRepository;
     private final FollowRepository followRepository;
     private final NotificationWebSocketHandler webSocketHandler;
     private final FirebaseConfig firebaseConfig;
+    private final RedisService redisService;
+    private final CacheInvalidationService cacheInvalidationService;
     private final RestTemplate restTemplate = new RestTemplate();
 
     @Value("${resend.frontend-url:http://localhost:3000}")
@@ -132,6 +140,7 @@ public class NotificationService {
                 .build());
 
         Map<String, Object> dto = toDto(saved);
+        cacheInvalidationService.evictNotificationUnread(recipient.getId());
 
         // 1. Live in-app WebSocket push
         webSocketHandler.pushToUser(recipient.getId(), dto);
@@ -281,29 +290,37 @@ public class NotificationService {
             return map;
         }
         User user = userOpt.get();
-        List<Map<String, Object>> items = notificationRepository
-                .findTop50ByRecipientIdOrderByCreatedDateDesc(user.getId())
-                .stream()
-                .map(this::toDto)
-                .toList();
-        List<Notification> allUnread = notificationRepository.findByRecipientIdAndIsReadFalse(user.getId());
-        long unreadCount = allUnread.size();
+        Map<String, Object> data = redisService.getOrLoad(
+                "notif:inbox:" + user.getId(),
+                NOTIF_TTL,
+                new TypeReference<Map<String, Object>>() {},
+                () -> {
+                    List<Map<String, Object>> items = notificationRepository
+                            .findTop50ByRecipientIdOrderByCreatedDateDesc(user.getId())
+                            .stream()
+                            .map(this::toDto)
+                            .toList();
+                    List<Notification> allUnread = notificationRepository.findByRecipientIdAndIsReadFalse(user.getId());
+                    long unreadCount = allUnread.size();
 
-        Map<String, Long> unreadByType = new HashMap<>();
-        Map<String, Long> unreadByRoute = new HashMap<>();
-        for (Notification n : allUnread) {
-            String typeKey = n.getType() != null ? n.getType() : "GENERAL";
-            unreadByType.merge(typeKey, 1L, Long::sum);
-            String routeKey = resolveSectionRoute(n.getType(), n.getLink());
-            unreadByRoute.merge(routeKey, 1L, Long::sum);
-        }
+                    Map<String, Long> unreadByType = new HashMap<>();
+                    Map<String, Long> unreadByRoute = new HashMap<>();
+                    for (Notification n : allUnread) {
+                        String typeKey = n.getType() != null ? n.getType() : "GENERAL";
+                        unreadByType.merge(typeKey, 1L, Long::sum);
+                        String routeKey = resolveSectionRoute(n.getType(), n.getLink());
+                        unreadByRoute.merge(routeKey, 1L, Long::sum);
+                    }
 
-        Map<String, Object> data = new HashMap<>();
-        data.put("items", items);
-        data.put("unreadCount", unreadCount);
-        data.put("unreadByType", unreadByType);
-        data.put("unreadByRoute", unreadByRoute);
-        data.put("fcmReady", firebaseConfig.isFirebaseReady());
+                    Map<String, Object> payload = new HashMap<>();
+                    payload.put("items", items);
+                    payload.put("unreadCount", unreadCount);
+                    payload.put("unreadByType", unreadByType);
+                    payload.put("unreadByRoute", unreadByRoute);
+                    payload.put("fcmReady", firebaseConfig.isFirebaseReady());
+                    return payload;
+                }
+        );
         map.put(Constant.RESPONSE_KEY.DATA, data);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
@@ -328,6 +345,7 @@ public class NotificationService {
         }
         if (!matched.isEmpty()) {
             notificationRepository.saveAll(matched);
+            cacheInvalidationService.evictNotificationUnread(userOpt.get().getId());
         }
         map.put(Constant.RESPONSE_KEY.DATA, Map.of("route", targetRoute, "updated", matched.size()));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
@@ -351,6 +369,7 @@ public class NotificationService {
         }
         n.setIsRead(true);
         notificationRepository.save(n);
+        cacheInvalidationService.evictNotificationUnread(userOpt.get().getId());
 
         map.put(Constant.RESPONSE_KEY.DATA, toDto(n));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
@@ -371,6 +390,7 @@ public class NotificationService {
         }
         if (!unread.isEmpty()) {
             notificationRepository.saveAll(unread);
+            cacheInvalidationService.evictNotificationUnread(userOpt.get().getId());
         }
 
         map.put(Constant.RESPONSE_KEY.DATA, Map.of("updated", unread.size()));
@@ -393,6 +413,7 @@ public class NotificationService {
             return map;
         }
         notificationRepository.delete(n);
+        cacheInvalidationService.evictNotificationUnread(userOpt.get().getId());
         map.put(Constant.RESPONSE_KEY.DATA, notificationId);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;

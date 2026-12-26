@@ -11,4 +11,6 @@ public interface RecentSearchRepository extends JpaRepository<RecentSearch, Stri
 
     List<RecentSearch> findTop10ByUserIdOrderByCreatedDateDesc(String userId);
 
+    void deleteByUserId(String userId);
+
 }

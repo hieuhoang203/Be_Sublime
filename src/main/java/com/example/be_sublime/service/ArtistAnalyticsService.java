@@ -3,6 +3,7 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.config.redis.RedisService;
 import com.example.be_sublime.entity.GenreSong;
 import com.example.be_sublime.entity.Own;
 import com.example.be_sublime.entity.RecentSong;
@@ -15,10 +16,12 @@ import com.example.be_sublime.repository.LikedSongRepository;
 import com.example.be_sublime.repository.OwnRepository;
 import com.example.be_sublime.repository.RecentSongRepository;
 import com.example.be_sublime.repository.UserRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.TextStyle;
@@ -36,6 +39,8 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class ArtistAnalyticsService {
 
+    private static final Duration ANALYTICS_TTL = Duration.ofMinutes(5);
+
     private final UserRepository userRepository;
     private final OwnRepository ownRepository;
     private final AlbumRepository albumRepository;
@@ -43,6 +48,7 @@ public class ArtistAnalyticsService {
     private final LikedSongRepository likedSongRepository;
     private final RecentSongRepository recentSongRepository;
     private final GenreSongRepository genreSongRepository;
+    private final RedisService redisService;
 
     @Transactional(readOnly = true)
     public Map<Object, Object> getArtistAnalytics(String artistEmail) {
@@ -54,6 +60,19 @@ public class ArtistAnalyticsService {
         }
 
         User artist = artistOpt.get();
+        Map<String, Object> data = redisService.getOrLoad(
+                "artist:analytics:" + artist.getId(),
+                ANALYTICS_TTL,
+                new TypeReference<Map<String, Object>>() {},
+                () -> computeArtistAnalytics(artist)
+        );
+
+        map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    private Map<String, Object> computeArtistAnalytics(User artist) {
         List<Song> songs = ownRepository.findByUserId(artist.getId()).stream()
                 .filter(o -> o.getStatus() == null || Objects.equals(o.getStatus(), Constant.StatusOwn.ACCEPTED))
                 .map(Own::getSong)
@@ -165,10 +184,7 @@ public class ArtistAnalyticsService {
         data.put("topSongs", topSongs);
         data.put("listeningHours", listeningHours);
         data.put("genreBreakdown", genreCounts);
-
-        map.put(Constant.RESPONSE_KEY.DATA, data);
-        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
-        return map;
+        return data;
     }
 
 }

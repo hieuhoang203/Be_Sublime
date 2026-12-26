@@ -3,6 +3,8 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.common.TextSearchUtil;
+import com.example.be_sublime.config.redis.CacheInvalidationService;
 import com.example.be_sublime.entity.Genre;
 import com.example.be_sublime.entity.PlayList;
 import com.example.be_sublime.entity.PlaylistSong;
@@ -42,6 +44,7 @@ public class PlaylistService {
     private final GenreSongRepository genreSongRepository;
     private final LikedSongRepository likedSongRepository;
     private final NotificationService notificationService;
+    private final CacheInvalidationService cacheInvalidationService;
 
     private String formatDurationHuman(int totalSeconds) {
         if (totalSeconds <= 0) return "0m";
@@ -161,7 +164,7 @@ public class PlaylistService {
     }
 
     @Transactional(readOnly = true)
-    public Map<Object, Object> getMyPlaylists(String userEmail) {
+    public Map<Object, Object> getMyPlaylists(String userEmail, String q) {
         Map<Object, Object> map = new HashMap<>();
         Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
         if (userOpt.isEmpty()) {
@@ -172,6 +175,12 @@ public class PlaylistService {
         List<Map<String, Object>> list = playListRepository.findByUserIdOrderByCreatedDateDesc(user.getId())
                 .stream()
                 .map(p -> toDto(p, false, user.getId()))
+                .filter(dto -> TextSearchUtil.matchesAny(
+                        q,
+                        String.valueOf(dto.getOrDefault("name", "")),
+                        String.valueOf(dto.getOrDefault("description", "")),
+                        String.valueOf(dto.getOrDefault("tags", ""))
+                ))
                 .toList();
 
         map.put(Constant.RESPONSE_KEY.DATA, list);
@@ -249,6 +258,7 @@ public class PlaylistService {
                     .build());
         }
 
+        cacheInvalidationService.evictPlaylistCaches(saved.getId(), user.getId());
         map.put(Constant.RESPONSE_KEY.DATA, toDto(saved, false, user.getId()));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
@@ -298,6 +308,7 @@ public class PlaylistService {
             }
         }
 
+        cacheInvalidationService.evictPlaylistCaches(saved.getId(), user.getId());
         map.put(Constant.RESPONSE_KEY.DATA, toDto(saved, true, user.getId()));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
@@ -322,6 +333,7 @@ public class PlaylistService {
         playlistSongRepository.deleteByPlayListId(playlistId);
         tagPlayListRepository.deleteByPlayListId(playlistId);
         playListRepository.deleteById(playlistId);
+        cacheInvalidationService.evictPlaylistCaches(playlistId, userOpt.get().getId());
 
         map.put(Constant.RESPONSE_KEY.DATA, playlistId);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
@@ -369,6 +381,7 @@ public class PlaylistService {
                         songOpt.get().getAvatar()
                 );
             }
+            cacheInvalidationService.evictPlaylistCaches(playlistId, playlist.getUser() != null ? playlist.getUser().getId() : user.getId());
         }
 
         map.put(Constant.RESPONSE_KEY.DATA, toDto(playlist, true, user.getId()));
@@ -398,6 +411,7 @@ public class PlaylistService {
                 .ifPresent(playlistSongRepository::delete);
         playlist.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
         playListRepository.save(playlist);
+        cacheInvalidationService.evictPlaylistCaches(playlistId, playlist.getUser() != null ? playlist.getUser().getId() : user.getId());
 
         if (!isOwner && playlist.getUser() != null) {
             notificationService.notifyUser(

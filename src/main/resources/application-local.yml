@@ -10,9 +10,6 @@ spring:
     show-sql: true
 
 redis:
-  redisson:
-    host: redis://127.0.0.1:6379
-    password: sublime_redis
-    connection-pool-size: 10
-    connection-minimum-idle-size: 5
-    connect-timeout: 10000
+  url: ${REDIS_URL:rediss://default:eOzFARyZ3sFbTEMq9Vqemqgx@sublime-redis-full-flood.cedar.cloud.layerbase.dev:6379}
+  connect-timeout-ms: 10000
+  command-timeout-ms: 6000

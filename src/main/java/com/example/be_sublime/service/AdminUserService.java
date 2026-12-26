@@ -3,7 +3,9 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.common.TextSearchUtil;
 import com.example.be_sublime.config.email.ResendMailService;
+import com.example.be_sublime.config.redis.CacheInvalidationService;
 import com.example.be_sublime.entity.Album;
 import com.example.be_sublime.entity.Follow;
 import com.example.be_sublime.entity.LikedSong;
@@ -45,6 +47,7 @@ public class AdminUserService {
     private final SongRepository songRepository;
     private final ResendMailService resendMailService;
     private final NotificationService notificationService;
+    private final CacheInvalidationService cacheInvalidationService;
 
     private Map<String, Object> toSafeDto(User user) {
         Map<String, Object> dto = new HashMap<>();
@@ -75,7 +78,7 @@ public class AdminUserService {
     }
 
     @Transactional(readOnly = true)
-    public Map<Object, Object> getUsers(String role, Byte status) {
+    public Map<Object, Object> getUsers(String role, Byte status, String q) {
         Map<Object, Object> map = new HashMap<>();
         List<User> users = (role != null && !role.isBlank())
                 ? userRepository.findByRoleIgnoreCaseOrderByCreatedDateDesc(role.trim())
@@ -84,6 +87,20 @@ public class AdminUserService {
         if (status != null) {
             users = users.stream()
                     .filter(u -> Objects.equals(u.getStatus(), status))
+                    .toList();
+        }
+        if (q != null && !q.isBlank()) {
+            users = users.stream()
+                    .filter(u -> TextSearchUtil.matchesAny(
+                            q,
+                            u.getStageName(),
+                            u.getFirstName(),
+                            u.getLastName(),
+                            (u.getFirstName() + " " + u.getLastName()).trim(),
+                            u.getEmail(),
+                            u.getRole(),
+                            u.getLocation()
+                    ))
                     .toList();
         }
 
@@ -255,6 +272,7 @@ public class AdminUserService {
         user.setUpdatedBy(adminEmail);
         user.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
         User saved = userRepository.save(user);
+        cacheInvalidationService.evictArtistCaches(saved.getId());
 
         User adminActor = userRepository.findByEmailIgnoreCase(adminEmail).orElse(null);
 
@@ -309,6 +327,7 @@ public class AdminUserService {
         }
 
         userRepository.deleteById(id);
+        cacheInvalidationService.evictArtistCaches(id);
         map.put(Constant.RESPONSE_KEY.DATA, id);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;

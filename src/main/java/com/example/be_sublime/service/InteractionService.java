@@ -3,6 +3,9 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.common.TextSearchUtil;
+import com.example.be_sublime.config.redis.CacheInvalidationService;
+import com.example.be_sublime.config.redis.RedisService;
 import com.example.be_sublime.entity.Album;
 import com.example.be_sublime.entity.Follow;
 import com.example.be_sublime.entity.Genre;
@@ -28,22 +31,30 @@ import com.example.be_sublime.repository.RecentSongRepository;
 import com.example.be_sublime.repository.SongMomentRepository;
 import com.example.be_sublime.repository.SongRepository;
 import com.example.be_sublime.repository.UserRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class InteractionService {
+
+    private static final Duration SEARCH_TTL = Duration.ofMinutes(3);
+    private static final Duration PERSONAL_TTL = Duration.ofMinutes(5);
+    private static final Duration LIBRARY_TTL = Duration.ofMinutes(3);
 
     private final UserRepository userRepository;
     private final SongRepository songRepository;
@@ -59,6 +70,22 @@ public class InteractionService {
     private final PlaylistSongRepository playlistSongRepository;
     private final AlbumRepository albumRepository;
     private final NotificationService notificationService;
+    private final RedisService redisService;
+    private final CacheInvalidationService cacheInvalidationService;
+
+    private Set<String> getLikedSongIdsCached(String userId) {
+        if (userId == null) return Set.of();
+        List<String> ids = redisService.getOrLoad(
+                "user:liked-ids:" + userId,
+                PERSONAL_TTL,
+                new TypeReference<List<String>>() {},
+                () -> likedSongRepository.findByUserIdOrderByCreatedDateDesc(userId).stream()
+                        .map(ls -> ls.getSong() != null ? ls.getSong().getId() : null)
+                        .filter(Objects::nonNull)
+                        .toList()
+        );
+        return new HashSet<>(ids);
+    }
 
     private List<Own> getAcceptedOwners(String songId) {
         return ownRepository.findBySongIdOrderByCreatedDateAsc(songId).stream()
@@ -152,6 +179,8 @@ public class InteractionService {
             }
         }
 
+        cacheInvalidationService.evictUserLikeCaches(user.getId());
+
         Map<String, Object> data = new HashMap<>();
         data.put("songId", songId);
         data.put("liked", liked);
@@ -161,7 +190,7 @@ public class InteractionService {
     }
 
     @Transactional(readOnly = true)
-    public Map<Object, Object> getLikedSongs(String userEmail) {
+    public Map<Object, Object> getLikedSongs(String userEmail, String query) {
         Map<Object, Object> map = new HashMap<>();
         Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
         if (userOpt.isEmpty()) {
@@ -174,6 +203,13 @@ public class InteractionService {
                 .map(LikedSong::getSong)
                 .filter(Objects::nonNull)
                 .map(s -> songToMap(s, user.getId()))
+                .filter(s -> TextSearchUtil.matchesAny(
+                        query,
+                        String.valueOf(s.getOrDefault("name", "")),
+                        String.valueOf(s.getOrDefault("artistName", "")),
+                        String.valueOf(s.getOrDefault("albumName", "")),
+                        String.valueOf(s.getOrDefault("genreName", ""))
+                ))
                 .toList();
 
         map.put(Constant.RESPONSE_KEY.DATA, songs);
@@ -218,6 +254,8 @@ public class InteractionService {
                     user.getAvatar()
             );
         }
+
+        cacheInvalidationService.evictUserFollowCaches(user.getId(), artistId);
 
         Map<String, Object> data = new HashMap<>();
         data.put("artistId", artistId);
@@ -343,77 +381,214 @@ public class InteractionService {
             return map;
         }
 
+        boolean recorded = false;
         if (userEmail != null) {
-            userRepository.findByEmailIgnoreCase(userEmail).ifPresent(user -> {
-                recentSongRepository.save(RecentSong.builder()
-                        .user(user)
-                        .song(songOpt.get())
-                        .status((byte) 1)
-                        .createdBy(user.getId())
-                        .createdDate(new Timestamp(System.currentTimeMillis()))
-                        .build());
-            });
+            Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+            if (userOpt.isPresent()) {
+                User user = userOpt.get();
+                // Prevent duplicate play spam within 15s using Redis SETNX
+                if (redisService.acquireDedup("play", user.getId() + ":" + songId, 15)) {
+                    recentSongRepository.save(RecentSong.builder()
+                            .user(user)
+                            .song(songOpt.get())
+                            .status((byte) 1)
+                            .createdBy(user.getId())
+                            .createdDate(new Timestamp(System.currentTimeMillis()))
+                            .build());
+                    cacheInvalidationService.evictPlayCaches(user.getId(), songId);
+                    recorded = true;
+                }
+            }
         }
 
-        map.put(Constant.RESPONSE_KEY.DATA, Map.of("songId", songId, "recorded", true));
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("songId", songId, "recorded", recorded));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }
 
-    @Transactional
-    public Map<Object, Object> searchAll(String query, String userEmail) {
-        Map<Object, Object> map = new HashMap<>();
-        String q = query != null ? query.trim().toLowerCase() : "";
-
-        String currentUserId = userEmail != null
-                ? userRepository.findByEmailIgnoreCase(userEmail).map(User::getId).orElse(null)
-                : null;
-
-        if (!q.isEmpty() && currentUserId != null) {
-            userRepository.findById(currentUserId).ifPresent(u -> recentSearchRepository.save(
-                    RecentSearch.builder()
-                            .user(u)
-                            .value(query.trim())
-                            .status((byte) 1)
-                            .createdBy(u.getId())
-                            .createdDate(new Timestamp(System.currentTimeMillis()))
-                            .build()
-            ));
-        }
-
+    private Map<String, Object> executePublicSearch(String rawQuery) {
         List<Map<String, Object>> matchedSongs = songRepository
                 .findByStatusOrderByCreatedDateDesc(Constant.StatusSong.APPROVED)
                 .stream()
-                .map(s -> songToMap(s, currentUserId))
-                .filter(s -> q.isEmpty()
-                        || String.valueOf(s.get("name")).toLowerCase().contains(q)
-                        || String.valueOf(s.get("artistName")).toLowerCase().contains(q)
-                        || String.valueOf(s.getOrDefault("genreName", "")).toLowerCase().contains(q))
+                .map(s -> songToMap(s, null))
+                .filter(s -> TextSearchUtil.matchesAny(
+                        rawQuery,
+                        String.valueOf(s.getOrDefault("name", "")),
+                        String.valueOf(s.getOrDefault("artistName", "")),
+                        String.valueOf(s.getOrDefault("albumName", "")),
+                        String.valueOf(s.getOrDefault("genreName", "")),
+                        String.valueOf(s.getOrDefault("description", ""))
+                ))
                 .toList();
 
         List<Map<String, Object>> matchedArtists = userRepository
                 .findByRoleIgnoreCaseOrderByCreatedDateDesc(Constant.Role.ARTIST.name())
                 .stream()
                 .filter(a -> Objects.equals(a.getStatus(), Constant.StatusUser.ACTIVE))
-                .filter(a -> {
-                    String label = ((a.getStageName() != null ? a.getStageName() : "") + " " + a.getFirstName() + " " + a.getLastName()).toLowerCase();
-                    return q.isEmpty() || label.contains(q);
-                })
+                .filter(a -> TextSearchUtil.matchesAny(
+                        rawQuery,
+                        a.getStageName(),
+                        a.getFirstName(),
+                        a.getLastName(),
+                        (a.getFirstName() + " " + a.getLastName()).trim(),
+                        a.getBio(),
+                        a.getLocation()
+                ))
                 .map(a -> {
                     Map<String, Object> dto = new HashMap<>();
                     dto.put("id", a.getId());
-                    dto.put("name", a.getStageName() != null && !a.getStageName().isBlank() ? a.getStageName() : (a.getFirstName() + " " + a.getLastName()).trim());
+                    dto.put("name", NotificationService.displayName(a));
                     dto.put("avatar", a.getAvatar());
                     dto.put("followers", followRepository.countByIdolId(a.getId()));
                     return dto;
                 })
                 .toList();
 
+        List<Map<String, Object>> matchedAlbums = albumRepository
+                .findByStatusOrderByCreatedDateDesc(Constant.StatusAlbum.PUBLISHED)
+                .stream()
+                .filter(alb -> {
+                    String artistName = alb.getUser() != null ? NotificationService.displayName(alb.getUser()) : "";
+                    return TextSearchUtil.matchesAny(rawQuery, alb.getName(), artistName, alb.getDescription());
+                })
+                .map(alb -> {
+                    User owner = alb.getUser();
+                    long realTracks = songRepository.findByAlbumIdOrderByCreatedDateDesc(alb.getId()).stream()
+                            .filter(s -> Objects.equals(s.getStatus(), Constant.StatusSong.APPROVED))
+                            .count();
+                    Map<String, Object> am = new HashMap<>();
+                    am.put("id", alb.getId());
+                    am.put("title", alb.getName());
+                    am.put("artistId", owner != null ? owner.getId() : null);
+                    am.put("artist", owner != null ? NotificationService.displayName(owner) : "Unknown Artist");
+                    am.put("coverImage", alb.getAvatar());
+                    am.put("releaseDate", alb.getReleaseDate() != null ? alb.getReleaseDate().toString() : null);
+                    am.put("totalTracks", realTracks);
+                    return am;
+                })
+                .toList();
+
+        List<Map<String, Object>> matchedPlaylists = playListRepository
+                .findByMakePublicTrueOrderByCreatedDateDesc()
+                .stream()
+                .filter(pl -> {
+                    String ownerName = pl.getUser() != null ? NotificationService.displayName(pl.getUser()) : "";
+                    return TextSearchUtil.matchesAny(rawQuery, pl.getName(), pl.getDescription(), ownerName);
+                })
+                .map(pl -> {
+                    Map<String, Object> pm = new HashMap<>();
+                    pm.put("id", pl.getId());
+                    pm.put("name", pl.getName());
+                    pm.put("description", pl.getDescription() != null ? pl.getDescription() : "");
+                    pm.put("coverImage", pl.getAvatar());
+                    pm.put("owner", pl.getUser() != null ? NotificationService.displayName(pl.getUser()) : "Sublime User");
+                    pm.put("songCount", playlistSongRepository.countByPlayListId(pl.getId()));
+                    return pm;
+                })
+                .toList();
+
+        List<Map<String, Object>> matchedGenres = genreRepository.findAllByOrderByCreatedDateDesc()
+                .stream()
+                .filter(g -> TextSearchUtil.matchesAny(rawQuery, g.getName(), g.getDescription()))
+                .map(g -> {
+                    Map<String, Object> gm = new HashMap<>();
+                    gm.put("id", g.getId());
+                    gm.put("name", g.getName());
+                    gm.put("color", g.getColor() != null ? g.getColor() : "#1db954");
+                    gm.put("description", g.getDescription());
+                    gm.put("status", g.getStatus());
+                    return gm;
+                })
+                .toList();
+
         Map<String, Object> data = new HashMap<>();
         data.put("songs", matchedSongs);
         data.put("artists", matchedArtists);
-        data.put("genres", genreRepository.findAllByOrderByCreatedDateDesc());
+        data.put("albums", matchedAlbums);
+        data.put("playlists", matchedPlaylists);
+        data.put("genres", matchedGenres);
+        return data;
+    }
+
+    @SuppressWarnings("unchecked")
+    @Transactional
+    public Map<Object, Object> searchAll(String query, String userEmail, boolean saveHistory) {
+        Map<Object, Object> map = new HashMap<>();
+        String rawQuery = query != null ? query.trim() : "";
+
+        String currentUserId = userEmail != null
+                ? userRepository.findByEmailIgnoreCase(userEmail).map(User::getId).orElse(null)
+                : null;
+
+        if (saveHistory && rawQuery.length() >= 2 && currentUserId != null) {
+            List<RecentSearch> recents = recentSearchRepository.findTop10ByUserIdOrderByCreatedDateDesc(currentUserId);
+            boolean alreadyLatest = !recents.isEmpty() && recents.get(0).getValue() != null
+                    && recents.get(0).getValue().equalsIgnoreCase(rawQuery);
+            if (!alreadyLatest) {
+                userRepository.findById(currentUserId).ifPresent(u -> recentSearchRepository.save(
+                        RecentSearch.builder()
+                                .user(u)
+                                .value(rawQuery)
+                                .status((byte) 1)
+                                .createdBy(u.getId())
+                                .createdDate(new Timestamp(System.currentTimeMillis()))
+                                .build()
+                ));
+            }
+        }
+
+        String normalizedKey = TextSearchUtil.normalize(rawQuery);
+        Map<String, Object> data = redisService.getOrLoad(
+                "search:public:" + (normalizedKey.isEmpty() ? "_all_" : normalizedKey),
+                SEARCH_TTL,
+                new TypeReference<Map<String, Object>>() {},
+                () -> executePublicSearch(rawQuery)
+        );
+
+        if (currentUserId != null && data.get("songs") instanceof List<?> rawSongs) {
+            Set<String> likedIds = getLikedSongIdsCached(currentUserId);
+            for (Object item : rawSongs) {
+                if (item instanceof Map<?, ?> rawMap) {
+                    Map<String, Object> sm = (Map<String, Object>) rawMap;
+                    String sid = sm.get("id") != null ? String.valueOf(sm.get("id")) : null;
+                    sm.put("isLiked", sid != null && likedIds.contains(sid));
+                }
+            }
+        }
+
         map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getRecentSearches(String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.DATA, List.of());
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+            return map;
+        }
+        List<String> distinct = recentSearchRepository
+                .findTop10ByUserIdOrderByCreatedDateDesc(userOpt.get().getId())
+                .stream()
+                .map(RecentSearch::getValue)
+                .filter(v -> v != null && !v.isBlank())
+                .distinct()
+                .limit(8)
+                .toList();
+        map.put(Constant.RESPONSE_KEY.DATA, distinct);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> clearRecentSearches(String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        userRepository.findByEmailIgnoreCase(userEmail)
+                .ifPresent(u -> recentSearchRepository.deleteByUserId(u.getId()));
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("cleared", true));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }
@@ -468,6 +643,18 @@ public class InteractionService {
             return map;
         }
         User user = userOpt.get();
+        Map<String, Object> dna = redisService.getOrLoad(
+                "user:sound-dna:" + user.getId(),
+                PERSONAL_TTL,
+                new TypeReference<Map<String, Object>>() {},
+                () -> computeSoundDna(user)
+        );
+        map.put(Constant.RESPONSE_KEY.DATA, dna);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    private Map<String, Object> computeSoundDna(User user) {
         List<LikedSong> liked = likedSongRepository.findByUserIdOrderByCreatedDateDesc(user.getId());
         List<RecentSong> recent = recentSongRepository.findByUserIdOrderByCreatedDateDesc(user.getId());
 
@@ -518,9 +705,7 @@ public class InteractionService {
         dna.put("peakListeningHour", peakHour);
         dna.put("totalListeningMinutes", Math.round(totalListeningSeconds / 60.0));
         dna.put("topGenres", genreCounts);
-        map.put(Constant.RESPONSE_KEY.DATA, dna);
-        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
-        return map;
+        return dna;
     }
 
     @Transactional(readOnly = true)
@@ -532,7 +717,18 @@ public class InteractionService {
             return map;
         }
         User user = userOpt.get();
+        Map<String, Object> data = redisService.getOrLoad(
+                "user:library:" + user.getId(),
+                LIBRARY_TTL,
+                new TypeReference<Map<String, Object>>() {},
+                () -> computeUserLibrary(user)
+        );
+        map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
 
+    private Map<String, Object> computeUserLibrary(User user) {
         List<Map<String, Object>> playlists = playListRepository.findByUserIdOrderByCreatedDateDesc(user.getId())
                 .stream()
                 .map(p -> {
@@ -601,9 +797,7 @@ public class InteractionService {
         data.put("artists", followedArtists);
         data.put("albums", albums);
         data.put("songs", likedSongs);
-        map.put(Constant.RESPONSE_KEY.DATA, data);
-        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
-        return map;
+        return data;
     }
 
 }

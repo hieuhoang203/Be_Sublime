@@ -30,10 +30,22 @@ public class AlbumController {
         return ResponseEntity.ok(ResponseData.createResponse(albumService.getPublicAlbums()));
     }
 
+    @GetMapping("/albums/{id}")
+    public ResponseEntity<ResponseData<Object>> getAlbumDetail(
+            @PathVariable String id,
+            Authentication authentication
+    ) {
+        String viewerEmail = authentication != null ? authentication.getName() : null;
+        return ResponseEntity.ok(ResponseData.createResponse(albumService.getAlbumDetail(id, viewerEmail)));
+    }
+
     // Artist endpoints
     @GetMapping("/artist/albums/my")
-    public ResponseEntity<ResponseData<Object>> getMyAlbums(Authentication authentication) {
-        return ResponseEntity.ok(ResponseData.createResponse(albumService.getMyAlbums(authentication.getName())));
+    public ResponseEntity<ResponseData<Object>> getMyAlbums(
+            @RequestParam(required = false) String q,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(albumService.getMyAlbums(authentication.getName(), q)));
     }
 
     @PostMapping("/artist/albums")
@@ -63,8 +75,10 @@ public class AlbumController {
 
     // Admin endpoints
     @GetMapping("/admin/albums")
-    public ResponseEntity<ResponseData<Object>> getAllAlbumsForAdmin() {
-        return ResponseEntity.ok(ResponseData.createResponse(albumService.getAllAlbumsForAdmin()));
+    public ResponseEntity<ResponseData<Object>> getAllAlbumsForAdmin(
+            @RequestParam(required = false) String q
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(albumService.getAllAlbumsForAdmin(q)));
     }
 
     @PostMapping("/admin/albums")

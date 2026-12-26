@@ -12,11 +12,11 @@ logging:
         security: DEBUG
 
 redis:
+  url: ${REDIS_URL:rediss://default:eOzFARyZ3sFbTEMq9Vqemqgx@sublime-redis-full-flood.cedar.cloud.layerbase.dev:6379}
+  connect-timeout-ms: ${REDIS_CONNECT_TIMEOUT_MS:10000}
+  command-timeout-ms: ${REDIS_COMMAND_TIMEOUT_MS:6000}
   redisson:
-    host: ${REDIS_HOST:rediss://sublime-ruby-heath.bulrush.cloud.layerbase.dev:6379}
-    connection-pool-size: 10
-    connection-minimum-idle-size: 5
-    connect-timeout: 10000
+    host: ${REDIS_HOST:}
     password: ${REDIS_PASSWORD:}
 
 jwt:

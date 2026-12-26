@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -24,8 +25,10 @@ public class GenreController {
     private final GenreService genreService;
 
     @GetMapping("/genres")
-    public ResponseEntity<ResponseData<Object>> getAllGenres() {
-        return ResponseEntity.ok(ResponseData.createResponse(genreService.getAllGenres()));
+    public ResponseEntity<ResponseData<Object>> getAllGenres(
+            @RequestParam(required = false) String q
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(genreService.getAllGenres(q)));
     }
 
     @GetMapping("/genres/{id}")

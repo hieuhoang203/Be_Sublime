@@ -3,16 +3,21 @@ package com.example.be_sublime.service;
 import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
+import com.example.be_sublime.common.TextSearchUtil;
+import com.example.be_sublime.config.redis.CacheInvalidationService;
+import com.example.be_sublime.config.redis.RedisService;
 import com.example.be_sublime.entity.Genre;
 import com.example.be_sublime.repository.GenreAlbumRepository;
 import com.example.be_sublime.repository.GenreRepository;
 import com.example.be_sublime.repository.GenreSongRepository;
 import com.example.be_sublime.request.GenreRequest;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +27,13 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class GenreService {
 
+    private static final Duration GENRES_TTL = Duration.ofMinutes(10);
+
     private final GenreRepository genreRepository;
     private final GenreSongRepository genreSongRepository;
     private final GenreAlbumRepository genreAlbumRepository;
+    private final RedisService redisService;
+    private final CacheInvalidationService cacheInvalidationService;
 
     private Map<String, Object> toDto(Genre genre) {
         var links = genreSongRepository.findByGenreId(genre.getId());
@@ -44,11 +53,24 @@ public class GenreService {
         return dto;
     }
 
-    public Map<Object, Object> getAllGenres() {
+    public Map<Object, Object> getAllGenres(String q) {
         Map<Object, Object> map = new HashMap<>();
-        List<Map<String, Object>> list = genreRepository.findAllByOrderByCreatedDateDesc()
-                .stream()
-                .map(this::toDto)
+        List<Map<String, Object>> allGenres = redisService.getOrLoad(
+                "genres:all",
+                GENRES_TTL,
+                new TypeReference<List<Map<String, Object>>>() {},
+                () -> genreRepository.findAllByOrderByCreatedDateDesc()
+                        .stream()
+                        .map(this::toDto)
+                        .toList()
+        );
+
+        List<Map<String, Object>> list = allGenres.stream()
+                .filter(g -> TextSearchUtil.matchesAny(
+                        q,
+                        String.valueOf(g.getOrDefault("name", "")),
+                        String.valueOf(g.getOrDefault("description", ""))
+                ))
                 .toList();
         map.put(Constant.RESPONSE_KEY.DATA, list);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
@@ -88,6 +110,7 @@ public class GenreService {
                 .build();
 
         Genre saved = genreRepository.save(genre);
+        cacheInvalidationService.evictGenreCaches();
         map.put(Constant.RESPONSE_KEY.DATA, toDto(saved));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
@@ -117,6 +140,7 @@ public class GenreService {
         genre.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
 
         Genre saved = genreRepository.save(genre);
+        cacheInvalidationService.evictGenreCaches();
         map.put(Constant.RESPONSE_KEY.DATA, toDto(saved));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
@@ -132,6 +156,7 @@ public class GenreService {
         genreSongRepository.deleteByGenreId(id);
         genreAlbumRepository.deleteByGenreId(id);
         genreRepository.deleteById(id);
+        cacheInvalidationService.evictGenreCaches();
         map.put(Constant.RESPONSE_KEY.DATA, id);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;

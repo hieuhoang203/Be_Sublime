@@ -11,6 +11,12 @@ public interface RecentSongRepository extends JpaRepository<RecentSong, String> 
 
     List<RecentSong> findTop20ByUserIdOrderByCreatedDateDesc(String userId);
 
+    List<RecentSong> findByUserIdOrderByCreatedDateDesc(String userId);
+
+    List<RecentSong> findBySongIdIn(List<String> songIds);
+
+    long countBySongId(String songId);
+
     void deleteBySongId(String songId);
 
 }

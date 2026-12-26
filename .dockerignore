@@ -6,5 +6,6 @@ target/
 .env
 .env.*
 src/main/resources/application-secret.yml
+src/main/resources/firebase-service-account.json
 docker-compose.yml
 *.md

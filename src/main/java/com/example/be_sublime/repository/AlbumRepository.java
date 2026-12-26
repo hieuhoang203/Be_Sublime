@@ -11,4 +11,8 @@ public interface AlbumRepository extends JpaRepository<Album, String> {
 
     List<Album> findByUserIdOrderByCreatedDateDesc(String userId);
 
+    List<Album> findAllByOrderByCreatedDateDesc();
+
+    List<Album> findByStatusOrderByCreatedDateDesc(Byte status);
+
 }

@@ -14,6 +14,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.io.Serializable;
+import java.sql.Date;
 import java.sql.Timestamp;
 
 @Entity
@@ -47,6 +48,10 @@ public class Album implements Serializable {
     private String description;
 
     private Boolean explicit;
+
+    private Date releaseDate;
+
+    private String language;
 
     private Byte status;
 

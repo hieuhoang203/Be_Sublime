@@ -4,8 +4,11 @@ import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.ResponseData;
 import com.example.be_sublime.common.Result;
 import com.example.be_sublime.config.email.ResendMailService;
+import com.example.be_sublime.repository.UserRepository;
+import com.example.be_sublime.service.NotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,9 +23,14 @@ import java.util.Map;
 public class AdminEmailController {
 
     private final ResendMailService resendMailService;
+    private final UserRepository userRepository;
+    private final NotificationService notificationService;
 
     @PostMapping("/send")
-    public ResponseEntity<ResponseData<Object>> sendCustomEmail(@RequestBody Map<String, String> body) {
+    public ResponseEntity<ResponseData<Object>> sendCustomEmail(
+            @RequestBody Map<String, String> body,
+            Authentication authentication
+    ) {
         Map<Object, Object> map = new HashMap<>();
         String to = body.get("to");
         String subject = body.get("subject");
@@ -48,6 +56,20 @@ public class AdminEmailController {
         );
 
         if (Boolean.TRUE.equals(sendResult.get("sent"))) {
+            userRepository.findByEmailIgnoreCase(to.trim()).ifPresent(recipient -> {
+                var adminActor = authentication != null
+                        ? userRepository.findByEmailIgnoreCase(authentication.getName()).orElse(null)
+                        : null;
+                notificationService.notifyUser(
+                        recipient,
+                        adminActor,
+                        "ADMIN_ANNOUNCEMENT",
+                        (headline != null && !headline.isBlank()) ? headline.trim() : subject.trim(),
+                        message.trim(),
+                        (ctaUrl != null && !ctaUrl.isBlank()) ? ctaUrl.trim() : "/",
+                        null
+                );
+            });
             map.put(Constant.RESPONSE_KEY.DATA, sendResult);
             map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         } else {

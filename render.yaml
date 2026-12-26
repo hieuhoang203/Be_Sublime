@@ -39,3 +39,7 @@ services:
         sync: false
       - key: FACEBOOK_CLIENT_SECRET
         sync: false
+      - key: FIREBASE_PROJECT_ID
+        value: "sublime-b8032"
+      - key: FIREBASE_CREDENTIALS_JSON
+        sync: false

@@ -50,6 +50,14 @@ public class CloudinaryService {
                 resourceType = "image";
                 folder = "avt-songs";
             }
+            case "album-avatar", "avt-albums" -> {
+                resourceType = "image";
+                folder = "avt-albums";
+            }
+            case "playlist-avatar", "avt-playlists" -> {
+                resourceType = "image";
+                folder = "avt-playlists";
+            }
             case "user-avatar", "avt-users", "image" -> {
                 resourceType = "image";
                 folder = "avt-users";
@@ -57,7 +65,7 @@ public class CloudinaryService {
             default -> {
                 responseMap.put(
                         Constant.RESPONSE_KEY.RESULT,
-                        Result.formError("ERR400", "Invalid mediaType. Supported values: 'song', 'song-avatar', 'user-avatar'.")
+                        Result.formError("ERR400", "Invalid mediaType. Supported values: 'song', 'song-avatar', 'album-avatar', 'playlist-avatar', 'user-avatar'.")
                 );
                 return responseMap;
             }

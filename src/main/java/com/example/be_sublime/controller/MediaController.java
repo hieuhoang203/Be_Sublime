@@ -39,7 +39,9 @@ public class MediaController {
         boolean requiresCreatorRole = normalized.equals("song")
                 || normalized.equals("audio")
                 || normalized.equals("song-avatar")
-                || normalized.equals("avt-songs");
+                || normalized.equals("avt-songs")
+                || normalized.equals("album-avatar")
+                || normalized.equals("avt-albums");
 
         if (requiresCreatorRole) {
             boolean canUploadSongMedia = authentication.getAuthorities().stream()

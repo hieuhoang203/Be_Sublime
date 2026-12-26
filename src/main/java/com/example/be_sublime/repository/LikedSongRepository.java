@@ -16,6 +16,10 @@ public interface LikedSongRepository extends JpaRepository<LikedSong, String> {
 
     boolean existsByUserIdAndSongId(String userId, String songId);
 
+    long countBySongId(String songId);
+
+    long countBySongIdIn(List<String> songIds);
+
     void deleteBySongId(String songId);
 
 }

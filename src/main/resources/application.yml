@@ -40,6 +40,11 @@ resend:
   from: ${RESEND_FROM:Sublime <onboarding@resend.dev>}
   frontend-url: ${FRONTEND_URL:http://localhost:3000}
 
+firebase:
+  project-id: ${FIREBASE_PROJECT_ID:sublime-b8032}
+  credentials-json: ${FIREBASE_CREDENTIALS_JSON:}
+  credentials-path: ${FIREBASE_CREDENTIALS_PATH:classpath:firebase-service-account.json}
+
 spring:
   config:
     import: optional:classpath:application-secret.yml

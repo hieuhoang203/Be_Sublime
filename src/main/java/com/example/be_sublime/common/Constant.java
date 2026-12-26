@@ -14,8 +14,9 @@ public class Constant {
     }
 
     public interface StatusAlbum {
+        Byte DRAFT = 0;
         Byte PUBLISHED = 1;
-        Byte PENDING = 2;
+        Byte ARCHIVED = 2;
     }
 
     public interface StatusSong {

@@ -42,6 +42,7 @@ public class AdminUserService {
     private final PlayListRepository playListRepository;
     private final RecentSongRepository recentSongRepository;
     private final ResendMailService resendMailService;
+    private final NotificationService notificationService;
 
     private Map<String, Object> toSafeDto(User user) {
         Map<String, Object> dto = new HashMap<>();
@@ -249,12 +250,39 @@ public class AdminUserService {
         user.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
         User saved = userRepository.save(user);
 
+        User adminActor = userRepository.findByEmailIgnoreCase(adminEmail).orElse(null);
+
         if (Constant.Role.ARTIST.name().equalsIgnoreCase(saved.getRole())
                 && (Objects.equals(status, Constant.StatusUser.ACTIVE) || Objects.equals(status, Constant.StatusUser.INACTIVE))) {
             String artistName = saved.getStageName() != null && !saved.getStageName().isBlank()
                     ? saved.getStageName()
                     : (saved.getFirstName() + " " + saved.getLastName()).trim();
-            resendMailService.sendArtistStatus(saved.getEmail(), artistName, Objects.equals(status, Constant.StatusUser.ACTIVE));
+            boolean approved = Objects.equals(status, Constant.StatusUser.ACTIVE);
+            resendMailService.sendArtistStatus(saved.getEmail(), artistName, approved);
+            notificationService.notifyUser(
+                    saved,
+                    adminActor,
+                    approved ? "ARTIST_APPROVED" : "ACCOUNT_SUSPENDED",
+                    approved ? "Artist Account Approved!" : "Artist Account Suspended",
+                    approved
+                            ? "Congratulations! Your Sublime for Artists account is now active. Start uploading your tracks."
+                            : "Your artist account has been suspended by an administrator.",
+                    approved ? "/artist" : "/",
+                    null
+            );
+        } else if (Objects.equals(status, Constant.StatusUser.ACTIVE) || Objects.equals(status, Constant.StatusUser.INACTIVE)) {
+            boolean active = Objects.equals(status, Constant.StatusUser.ACTIVE);
+            notificationService.notifyUser(
+                    saved,
+                    adminActor,
+                    active ? "ACCOUNT_ACTIVATED" : "ACCOUNT_SUSPENDED",
+                    active ? "Account Reactivated" : "Account Suspended",
+                    active
+                            ? "Your Sublime account has been reactivated by an administrator."
+                            : "Your Sublime account has been suspended by an administrator.",
+                    "/",
+                    null
+            );
         }
 
         map.put(Constant.RESPONSE_KEY.DATA, toSafeDto(saved));

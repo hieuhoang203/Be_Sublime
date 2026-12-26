@@ -13,7 +13,11 @@ import com.example.be_sublime.entity.User;
 import com.example.be_sublime.repository.AlbumRepository;
 import com.example.be_sublime.repository.GenreRepository;
 import com.example.be_sublime.repository.GenreSongRepository;
+import com.example.be_sublime.repository.LikedSongRepository;
 import com.example.be_sublime.repository.OwnRepository;
+import com.example.be_sublime.repository.PlaylistSongRepository;
+import com.example.be_sublime.repository.RecentSongRepository;
+import com.example.be_sublime.repository.SongMomentRepository;
 import com.example.be_sublime.repository.SongRepository;
 import com.example.be_sublime.repository.UserRepository;
 import com.example.be_sublime.request.SongRequest;
@@ -40,7 +44,12 @@ public class SongService {
     private final GenreRepository genreRepository;
     private final GenreSongRepository genreSongRepository;
     private final AlbumRepository albumRepository;
+    private final LikedSongRepository likedSongRepository;
+    private final RecentSongRepository recentSongRepository;
+    private final SongMomentRepository songMomentRepository;
+    private final PlaylistSongRepository playlistSongRepository;
     private final ResendMailService resendMailService;
+    private final NotificationService notificationService;
 
     private SongResponse toResponse(Song song) {
         List<Own> owners = ownRepository.findBySongId(song.getId());
@@ -134,6 +143,18 @@ public class SongService {
                         .build();
                 genreSongRepository.save(gs);
             });
+        }
+
+        if (Objects.equals(initialStatus, Constant.StatusSong.PENDING)) {
+            String artistLabel = NotificationService.displayName(actor);
+            notificationService.notifyAdmins(
+                    actor,
+                    "SONG_SUBMITTED",
+                    "New Track Pending Review",
+                    artistLabel + " uploaded \"" + saved.getName() + "\" and is awaiting moderation.",
+                    "/admin/songs",
+                    saved.getAvatar()
+            );
         }
 
         map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved));
@@ -295,16 +316,39 @@ public class SongService {
             List<Own> owners = ownRepository.findBySongId(saved.getId());
             if (!owners.isEmpty() && owners.get(0).getUser() != null) {
                 User artist = owners.get(0).getUser();
+                User adminActor = userRepository.findByEmailIgnoreCase(adminEmail).orElse(null);
                 String artistName = artist.getStageName() != null && !artist.getStageName().isBlank()
                         ? artist.getStageName()
                         : (artist.getFirstName() + " " + artist.getLastName()).trim();
+                boolean approved = Objects.equals(status, Constant.StatusSong.APPROVED);
                 resendMailService.sendSongModeration(
                         artist.getEmail(),
                         artistName,
                         saved.getName(),
                         saved.getAvatar(),
-                        Objects.equals(status, Constant.StatusSong.APPROVED)
+                        approved
                 );
+                notificationService.notifyUser(
+                        artist,
+                        adminActor,
+                        approved ? "SONG_APPROVED" : "SONG_REJECTED",
+                        approved ? "Track Approved!" : "Track Not Approved",
+                        approved
+                                ? "Your track \"" + saved.getName() + "\" has been approved and is now live on Sublime."
+                                : "Your track \"" + saved.getName() + "\" was rejected during moderation.",
+                        "/artist/songs",
+                        saved.getAvatar()
+                );
+                if (approved) {
+                    notificationService.notifyArtistFollowers(
+                            artist,
+                            "NEW_RELEASE",
+                            "New Track from " + artistName,
+                            artistName + " just released \"" + saved.getName() + "\". Listen now!",
+                            "/",
+                            saved.getAvatar()
+                    );
+                }
             }
         }
 
@@ -334,6 +378,10 @@ public class SongService {
 
         ownRepository.deleteBySongId(songId);
         genreSongRepository.deleteBySongId(songId);
+        playlistSongRepository.deleteBySongId(songId);
+        likedSongRepository.deleteBySongId(songId);
+        recentSongRepository.deleteBySongId(songId);
+        songMomentRepository.deleteBySongId(songId);
         songRepository.deleteById(songId);
 
         map.put(Constant.RESPONSE_KEY.DATA, songId);

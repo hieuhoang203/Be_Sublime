@@ -33,6 +33,7 @@ public class UserService {
     private final JwtService jwtService;
     private final RedisService redisService;
     private final ResendMailService resendMailService;
+    private final NotificationService notificationService;
 
     private static final String EMAIL_REGEX = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
     private static final String PASSWORD_REGEX = "^(?=.*[a-z])(?=.*[A-Z])(?=.*\\d).{8,}$";
@@ -128,6 +129,17 @@ public class UserService {
 
             String displayName = stageName != null ? stageName : (saved.getFirstName() + " " + saved.getLastName()).trim();
             resendMailService.sendWelcome(saved.getEmail(), displayName, Constant.Role.ARTIST.name().equals(normalizedRole));
+
+            if (Constant.Role.ARTIST.name().equals(normalizedRole)) {
+                notificationService.notifyAdmins(
+                        saved,
+                        "ARTIST_REGISTERED",
+                        "New Artist Application",
+                        displayName + " applied for an Artist account and is waiting for approval.",
+                        "/admin/artists",
+                        saved.getAvatar()
+                );
+            }
 
             AuthResponse authResponse = Objects.equals(status, Constant.StatusUser.ACTIVE)
                     ? buildAuthResponse(saved)

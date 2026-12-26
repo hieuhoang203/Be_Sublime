@@ -13,4 +13,6 @@ public interface SongRepository extends JpaRepository<Song, String> {
 
     List<Song> findByStatusOrderByCreatedDateDesc(Byte status);
 
+    List<Song> findByAlbumIdOrderByCreatedDateDesc(String albumId);
+
 }

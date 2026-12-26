@@ -102,4 +102,11 @@ public class InteractionController {
         ));
     }
 
+    @GetMapping("/user/library")
+    public ResponseEntity<ResponseData<Object>> getUserLibrary(Authentication authentication) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                interactionService.getUserLibrary(authentication.getName())
+        ));
+    }
+
 }

@@ -4,6 +4,7 @@ import com.example.be_sublime.common.Constant;
 import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
 import com.example.be_sublime.entity.Genre;
+import com.example.be_sublime.repository.GenreAlbumRepository;
 import com.example.be_sublime.repository.GenreRepository;
 import com.example.be_sublime.repository.GenreSongRepository;
 import com.example.be_sublime.request.GenreRequest;
@@ -23,6 +24,7 @@ public class GenreService {
 
     private final GenreRepository genreRepository;
     private final GenreSongRepository genreSongRepository;
+    private final GenreAlbumRepository genreAlbumRepository;
 
     private Map<String, Object> toDto(Genre genre) {
         Map<String, Object> dto = new HashMap<>();
@@ -123,6 +125,7 @@ public class GenreService {
             return map;
         }
         genreSongRepository.deleteByGenreId(id);
+        genreAlbumRepository.deleteByGenreId(id);
         genreRepository.deleteById(id);
         map.put(Constant.RESPONSE_KEY.DATA, id);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());

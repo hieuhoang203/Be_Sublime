@@ -12,6 +12,8 @@ public interface FollowRepository extends JpaRepository<Follow, String> {
 
     List<Follow> findByUserIdOrderByCreatedDateDesc(String userId);
 
+    List<Follow> findByIdolId(String idolId);
+
     Optional<Follow> findByUserIdAndIdolId(String userId, String idolId);
 
     long countByIdolId(String idolId);

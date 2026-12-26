@@ -35,6 +35,8 @@ public class Own implements Serializable {
     @ManyToOne(fetch = FetchType.LAZY)
     private User user;
 
+    private String artistRole;
+
     private Byte status;
 
     private String createdBy;

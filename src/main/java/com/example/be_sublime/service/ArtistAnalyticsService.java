@@ -55,6 +55,7 @@ public class ArtistAnalyticsService {
 
         User artist = artistOpt.get();
         List<Song> songs = ownRepository.findByUserId(artist.getId()).stream()
+                .filter(o -> o.getStatus() == null || Objects.equals(o.getStatus(), Constant.StatusOwn.ACCEPTED))
                 .map(Own::getSong)
                 .filter(Objects::nonNull)
                 .toList();

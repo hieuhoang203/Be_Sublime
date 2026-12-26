@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.sql.Date;
+import java.util.List;
 
 @Data
 @Builder
@@ -33,5 +34,7 @@ public class SongRequest {
     private String lyrics;
 
     private Date releaseDate;
+
+    private List<String> collaboratorIds;
 
 }

@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
@@ -29,6 +31,54 @@ public class SongController {
     @GetMapping("/songs")
     public ResponseEntity<ResponseData<Object>> getPublicSongs() {
         return ResponseEntity.ok(ResponseData.createResponse(songService.getPublicApprovedSongs()));
+    }
+
+    // Public: Active artists directory (for multi-artist picker & discovery)
+    @GetMapping("/artists")
+    public ResponseEntity<ResponseData<Object>> getActiveArtists(
+            @RequestParam(required = false) String q
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(songService.getActiveArtists(q)));
+    }
+
+    // Public: Artist profile detail & discography
+    @GetMapping("/artists/{id}")
+    public ResponseEntity<ResponseData<Object>> getArtistDetail(
+            @PathVariable String id,
+            Authentication authentication
+    ) {
+        String email = authentication != null ? authentication.getName() : null;
+        return ResponseEntity.ok(ResponseData.createResponse(songService.getArtistDetail(id, email)));
+    }
+
+    // Artist: Collaboration invitations (pending invites, accept/decline, leave)
+    @GetMapping("/artist/collaborations/pending")
+    public ResponseEntity<ResponseData<Object>> getPendingCollaborations(Authentication authentication) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                songService.getPendingCollaborations(authentication.getName())
+        ));
+    }
+
+    @PostMapping("/artist/collaborations/{songId}/respond")
+    public ResponseEntity<ResponseData<Object>> respondCollaboration(
+            @PathVariable String songId,
+            @RequestBody Map<String, Boolean> body,
+            Authentication authentication
+    ) {
+        boolean accept = Boolean.TRUE.equals(body.get("accept"));
+        return ResponseEntity.ok(ResponseData.createResponse(
+                songService.respondCollaboration(songId, accept, authentication.getName())
+        ));
+    }
+
+    @DeleteMapping("/artist/collaborations/{songId}/leave")
+    public ResponseEntity<ResponseData<Object>> leaveCollaboration(
+            @PathVariable String songId,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                songService.leaveCollaboration(songId, authentication.getName())
+        ));
     }
 
     // Artist: Upload song & manage own catalog

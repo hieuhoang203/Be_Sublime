@@ -8,6 +8,7 @@ import com.example.be_sublime.entity.Follow;
 import com.example.be_sublime.entity.Genre;
 import com.example.be_sublime.entity.GenreSong;
 import com.example.be_sublime.entity.LikedSong;
+import com.example.be_sublime.entity.Own;
 import com.example.be_sublime.entity.PlayList;
 import com.example.be_sublime.entity.RecentSearch;
 import com.example.be_sublime.entity.RecentSong;
@@ -59,6 +60,15 @@ public class InteractionService {
     private final AlbumRepository albumRepository;
     private final NotificationService notificationService;
 
+    private List<Own> getAcceptedOwners(String songId) {
+        return ownRepository.findBySongIdOrderByCreatedDateAsc(songId).stream()
+                .filter(o -> o.getUser() != null)
+                .filter(o -> o.getStatus() == null || Objects.equals(o.getStatus(), Constant.StatusOwn.ACCEPTED))
+                .sorted(java.util.Comparator.comparingInt(o ->
+                        (o.getArtistRole() == null || Constant.ArtistRole.MAIN.equalsIgnoreCase(o.getArtistRole())) ? 0 : 1))
+                .toList();
+    }
+
     private Map<String, Object> songToMap(Song song, String currentUserId) {
         Map<String, Object> m = new HashMap<>();
         m.put("id", song.getId());
@@ -71,15 +81,27 @@ public class InteractionService {
         m.put("releaseDate", song.getReleaseDate());
         m.put("status", song.getStatus());
 
-        var owners = ownRepository.findBySongId(song.getId());
-        User artist = owners.isEmpty() ? null : owners.get(0).getUser();
-        String artistName = artist != null
-                ? (artist.getStageName() != null && !artist.getStageName().isBlank()
-                ? artist.getStageName()
-                : (artist.getFirstName() + " " + artist.getLastName()).trim())
-                : "Unknown Artist";
-        m.put("artistId", artist != null ? artist.getId() : null);
+        List<Own> owners = getAcceptedOwners(song.getId());
+        List<Map<String, Object>> artistCredits = owners.stream().map(o -> {
+            User u = o.getUser();
+            Map<String, Object> cm = new HashMap<>();
+            cm.put("id", u.getId());
+            cm.put("name", NotificationService.displayName(u));
+            cm.put("avatar", u.getAvatar());
+            cm.put("artistRole", o.getArtistRole() != null ? o.getArtistRole() : Constant.ArtistRole.MAIN);
+            return cm;
+        }).toList();
+
+        String artistName = artistCredits.isEmpty()
+                ? "Unknown Artist"
+                : artistCredits.stream()
+                .map(c -> String.valueOf(c.get("name")))
+                .reduce((a, b) -> a + ", " + b)
+                .orElse("Unknown Artist");
+
+        m.put("artistId", artistCredits.isEmpty() ? null : artistCredits.get(0).get("id"));
         m.put("artistName", artistName);
+        m.put("artists", artistCredits);
 
         var genres = genreSongRepository.findBySongId(song.getId());
         Genre genre = genres.isEmpty() ? null : genres.get(0).getGenre();
@@ -117,10 +139,9 @@ public class InteractionService {
             liked = true;
 
             Song song = songOpt.get();
-            var owners = ownRepository.findBySongId(songId);
-            if (!owners.isEmpty() && owners.get(0).getUser() != null) {
+            for (Own own : getAcceptedOwners(songId)) {
                 notificationService.notifyUser(
-                        owners.get(0).getUser(),
+                        own.getUser(),
                         user,
                         "SONG_LIKED",
                         "New Like on Your Track",
@@ -264,27 +285,25 @@ public class InteractionService {
         String actorName = NotificationService.displayName(user);
         String tsLabel = String.format("%d:%02d", safeTs / 60, safeTs % 60);
 
-        // Notify Song's Artist
-        String artistId = null;
-        var owners = ownRepository.findBySongId(songId);
-        if (!owners.isEmpty() && owners.get(0).getUser() != null) {
-            User artist = owners.get(0).getUser();
-            artistId = artist.getId();
-            notificationService.notifyUser(
-                    artist,
-                    user,
-                    "SONG_MOMENT",
-                    "New Moment on \"" + song.getName() + "\"",
-                    actorName + " pinned " + safeEmoji + " \"" + content.trim() + "\" at " + tsLabel + ".",
-                    "/artist/songs",
-                    song.getAvatar()
-            );
+        // Notify all participating accepted artists
+        java.util.Set<String> notifiedIds = new java.util.HashSet<>();
+        notifiedIds.add(user.getId());
+        for (Own own : getAcceptedOwners(songId)) {
+            User artist = own.getUser();
+            if (artist != null && notifiedIds.add(artist.getId())) {
+                notificationService.notifyUser(
+                        artist,
+                        user,
+                        "SONG_MOMENT",
+                        "New Moment on \"" + song.getName() + "\"",
+                        actorName + " pinned " + safeEmoji + " \"" + content.trim() + "\" at " + tsLabel + ".",
+                        "/artist/songs",
+                        song.getAvatar()
+                );
+            }
         }
 
         // Notify other users who previously pinned moments on this track (User <-> User)
-        java.util.Set<String> notifiedIds = new java.util.HashSet<>();
-        notifiedIds.add(user.getId());
-        if (artistId != null) notifiedIds.add(artistId);
         for (SongMoment existing : songMomentRepository.findBySongIdOrderByTimestampSecondsAsc(songId)) {
             User other = existing.getUser();
             if (other != null && notifiedIds.add(other.getId())) {
@@ -555,13 +574,17 @@ public class InteractionService {
                             ? owner.getStageName()
                             : (owner.getFirstName() + " " + owner.getLastName()).trim())
                             : "Unknown Artist";
+                    long realTracks = songRepository.findByAlbumIdOrderByCreatedDateDesc(alb.getId()).stream()
+                            .filter(s -> Objects.equals(s.getStatus(), Constant.StatusSong.APPROVED))
+                            .count();
                     Map<String, Object> am = new HashMap<>();
                     am.put("id", alb.getId());
                     am.put("name", alb.getName());
+                    am.put("artistId", owner != null ? owner.getId() : null);
                     am.put("artist", artistName);
                     am.put("coverImage", alb.getAvatar());
                     am.put("releaseDate", alb.getReleaseDate() != null ? alb.getReleaseDate().toString() : null);
-                    am.put("totalTracks", alb.getTotalTrack() != null ? alb.getTotalTrack() : 0);
+                    am.put("totalTracks", realTracks);
                     return am;
                 })
                 .toList();

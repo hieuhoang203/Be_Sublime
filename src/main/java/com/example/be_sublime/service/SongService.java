@@ -5,12 +5,14 @@ import com.example.be_sublime.common.Message;
 import com.example.be_sublime.common.Result;
 import com.example.be_sublime.config.email.ResendMailService;
 import com.example.be_sublime.entity.Album;
+import com.example.be_sublime.entity.Follow;
 import com.example.be_sublime.entity.Genre;
 import com.example.be_sublime.entity.GenreSong;
 import com.example.be_sublime.entity.Own;
 import com.example.be_sublime.entity.Song;
 import com.example.be_sublime.entity.User;
 import com.example.be_sublime.repository.AlbumRepository;
+import com.example.be_sublime.repository.FollowRepository;
 import com.example.be_sublime.repository.GenreRepository;
 import com.example.be_sublime.repository.GenreSongRepository;
 import com.example.be_sublime.repository.LikedSongRepository;
@@ -28,11 +30,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -44,6 +51,7 @@ public class SongService {
     private final GenreRepository genreRepository;
     private final GenreSongRepository genreSongRepository;
     private final AlbumRepository albumRepository;
+    private final FollowRepository followRepository;
     private final LikedSongRepository likedSongRepository;
     private final RecentSongRepository recentSongRepository;
     private final SongMomentRepository songMomentRepository;
@@ -51,14 +59,56 @@ public class SongService {
     private final ResendMailService resendMailService;
     private final NotificationService notificationService;
 
-    private SongResponse toResponse(Song song) {
-        List<Own> owners = ownRepository.findBySongId(song.getId());
-        User artist = owners.isEmpty() ? null : owners.get(0).getUser();
-        String artistName = artist != null
-                ? (artist.getStageName() != null && !artist.getStageName().isBlank()
-                ? artist.getStageName()
-                : (artist.getFirstName() + " " + artist.getLastName()).trim())
-                : "Unknown Artist";
+    private boolean isMainOwner(Own own) {
+        return own.getArtistRole() == null || Constant.ArtistRole.MAIN.equalsIgnoreCase(own.getArtistRole());
+    }
+
+    private boolean isAcceptedOwner(Own own) {
+        return own.getStatus() == null || Objects.equals(own.getStatus(), Constant.StatusOwn.ACCEPTED);
+    }
+
+    private List<Own> getSortedOwners(String songId) {
+        return ownRepository.findBySongIdOrderByCreatedDateAsc(songId).stream()
+                .filter(o -> o.getUser() != null)
+                .sorted(Comparator.comparingInt(o -> isMainOwner(o) ? 0 : 1))
+                .toList();
+    }
+
+    private SongResponse.ArtistCredit toCredit(Own own) {
+        User u = own.getUser();
+        return SongResponse.ArtistCredit.builder()
+                .id(u.getId())
+                .name(NotificationService.displayName(u))
+                .avatar(u.getAvatar())
+                .artistRole(isMainOwner(own) ? Constant.ArtistRole.MAIN : Constant.ArtistRole.FEAT)
+                .inviteStatus(own.getStatus() != null ? own.getStatus() : Constant.StatusOwn.ACCEPTED)
+                .build();
+    }
+
+    private SongResponse toResponse(Song song, String viewerUserId) {
+        List<Own> allOwners = getSortedOwners(song.getId());
+
+        List<SongResponse.ArtistCredit> acceptedCredits = allOwners.stream()
+                .filter(this::isAcceptedOwner)
+                .map(this::toCredit)
+                .toList();
+
+        List<SongResponse.ArtistCredit> pendingCredits = allOwners.stream()
+                .filter(o -> Objects.equals(o.getStatus(), Constant.StatusOwn.PENDING))
+                .map(this::toCredit)
+                .toList();
+
+        String primaryArtistId = acceptedCredits.isEmpty() ? null : acceptedCredits.get(0).getId();
+        // Authentic Spotify format: comma-separated participating artists (Main first, then Co-Artists)
+        String spotifyArtistName = acceptedCredits.isEmpty()
+                ? "Unknown Artist"
+                : acceptedCredits.stream()
+                .map(SongResponse.ArtistCredit::getName)
+                .reduce((a, b) -> a + ", " + b)
+                .orElse("Unknown Artist");
+
+        Boolean isMain = viewerUserId == null ? null : allOwners.stream()
+                .anyMatch(o -> o.getUser().getId().equals(viewerUserId) && isMainOwner(o));
 
         List<GenreSong> genreLinks = genreSongRepository.findBySongId(song.getId());
         Genre genre = genreLinks.isEmpty() ? null : genreLinks.get(0).getGenre();
@@ -75,14 +125,198 @@ public class SongService {
                 .lyrics(song.getLyrics())
                 .releaseDate(song.getReleaseDate())
                 .status(song.getStatus())
-                .artistId(artist != null ? artist.getId() : null)
-                .artistName(artistName)
+                .artistId(primaryArtistId)
+                .artistName(spotifyArtistName)
+                .artists(acceptedCredits)
+                .pendingCollaborators(pendingCredits)
+                .isMainArtist(isMain)
                 .genreId(genre != null ? genre.getId() : null)
                 .genreName(genre != null ? genre.getName() : null)
                 .albumId(album != null ? album.getId() : null)
                 .albumName(album != null ? album.getName() : null)
                 .createdDate(song.getCreatedDate())
                 .build();
+    }
+
+    private void inviteCollaborators(Song song, User mainArtist, List<String> collaboratorIds, Timestamp now) {
+        if (collaboratorIds == null || collaboratorIds.isEmpty()) return;
+
+        Set<String> uniqueIds = new LinkedHashSet<>();
+        for (String cid : collaboratorIds) {
+            if (cid != null && !cid.isBlank() && !cid.equals(mainArtist.getId())) {
+                uniqueIds.add(cid.trim());
+            }
+        }
+
+        String mainName = NotificationService.displayName(mainArtist);
+        for (String cid : uniqueIds) {
+            if (ownRepository.findBySongIdAndUserId(song.getId(), cid).isPresent()) {
+                continue;
+            }
+            userRepository.findById(cid).ifPresent(collabUser -> {
+                boolean isActiveArtist = Constant.Role.ARTIST.name().equalsIgnoreCase(collabUser.getRole())
+                        && Objects.equals(collabUser.getStatus(), Constant.StatusUser.ACTIVE);
+                if (!isActiveArtist) return;
+
+                ownRepository.save(Own.builder()
+                        .song(song)
+                        .user(collabUser)
+                        .artistRole(Constant.ArtistRole.FEAT)
+                        .status(Constant.StatusOwn.PENDING)
+                        .createdBy(mainArtist.getId())
+                        .createdDate(now)
+                        .build());
+
+                notificationService.notifyUser(
+                        collabUser,
+                        mainArtist,
+                        "COLLAB_INVITED",
+                        "Collaboration Invitation",
+                        mainName + " invited you to collaborate on \"" + song.getName() + "\". Open My Songs to accept or decline.",
+                        "/artist/songs",
+                        song.getAvatar()
+                );
+            });
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getActiveArtists(String query) {
+        Map<Object, Object> map = new HashMap<>();
+        String q = query != null ? query.trim().toLowerCase() : "";
+
+        List<Map<String, Object>> artists = userRepository
+                .findByRoleIgnoreCaseOrderByCreatedDateDesc(Constant.Role.ARTIST.name())
+                .stream()
+                .filter(u -> Objects.equals(u.getStatus(), Constant.StatusUser.ACTIVE))
+                .filter(u -> {
+                    if (q.isEmpty()) return true;
+                    String label = (NotificationService.displayName(u) + " " + u.getEmail()).toLowerCase();
+                    return label.contains(q);
+                })
+                .map(u -> {
+                    Map<String, Object> dto = new HashMap<>();
+                    dto.put("id", u.getId());
+                    dto.put("name", NotificationService.displayName(u));
+                    dto.put("stageName", u.getStageName());
+                    dto.put("avatar", u.getAvatar());
+                    dto.put("followers", followRepository.countByIdolId(u.getId()));
+                    return dto;
+                })
+                .toList();
+
+        map.put(Constant.RESPONSE_KEY.DATA, artists);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getArtistDetail(String artistId, String viewerEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> artistOpt = userRepository.findById(artistId);
+        if (artistOpt.isEmpty() || !Constant.Role.ARTIST.name().equalsIgnoreCase(artistOpt.get().getRole())) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.AUTHOR_DOES_NOT_EXIST.getCode(), "Artist not found."));
+            return map;
+        }
+
+        User artist = artistOpt.get();
+        String viewerId = viewerEmail != null
+                ? userRepository.findByEmailIgnoreCase(viewerEmail).map(User::getId).orElse(null)
+                : null;
+
+        List<Song> approvedSongs = ownRepository.findByUserId(artist.getId()).stream()
+                .filter(this::isAcceptedOwner)
+                .map(Own::getSong)
+                .filter(Objects::nonNull)
+                .filter(s -> Objects.equals(s.getStatus(), Constant.StatusSong.APPROVED))
+                .sorted(Comparator.comparing(Song::getCreatedDate, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+
+        long totalPlays = 0;
+        Map<String, Map<String, Object>> collabMap = new java.util.LinkedHashMap<>();
+        List<Map<String, Object>> songDtos = new ArrayList<>();
+
+        for (Song song : approvedSongs) {
+            SongResponse resp = toResponse(song, viewerId);
+            long playCount = recentSongRepository.countBySongId(song.getId());
+            totalPlays += playCount;
+
+            if (resp.getArtists() != null) {
+                for (SongResponse.ArtistCredit c : resp.getArtists()) {
+                    if (!artist.getId().equals(c.getId()) && !collabMap.containsKey(c.getId())) {
+                        Map<String, Object> cm = new HashMap<>();
+                        cm.put("id", c.getId());
+                        cm.put("name", c.getName());
+                        cm.put("avatar", c.getAvatar());
+                        cm.put("followers", followRepository.countByIdolId(c.getId()));
+                        collabMap.put(c.getId(), cm);
+                    }
+                }
+            }
+
+            Map<String, Object> sm = new HashMap<>();
+            sm.put("id", resp.getId());
+            sm.put("name", resp.getName());
+            sm.put("audio", resp.getAudio());
+            sm.put("avatar", resp.getAvatar());
+            sm.put("duration", resp.getDuration() != null ? resp.getDuration() : 0);
+            sm.put("description", resp.getDescription());
+            sm.put("lyrics", resp.getLyrics());
+            sm.put("releaseDate", resp.getReleaseDate());
+            sm.put("artistId", resp.getArtistId());
+            sm.put("artistName", resp.getArtistName());
+            sm.put("artists", resp.getArtists());
+            sm.put("genreName", resp.getGenreName());
+            sm.put("albumId", resp.getAlbumId());
+            sm.put("albumName", resp.getAlbumName());
+            sm.put("playCount", playCount);
+            sm.put("isLiked", viewerId != null && likedSongRepository.existsByUserIdAndSongId(viewerId, song.getId()));
+            songDtos.add(sm);
+        }
+
+        List<Map<String, Object>> albumDtos = albumRepository.findByUserIdOrderByCreatedDateDesc(artist.getId()).stream()
+                .filter(a -> Objects.equals(a.getStatus(), Constant.StatusAlbum.PUBLISHED))
+                .map(alb -> {
+                    List<Song> albSongs = songRepository.findByAlbumIdOrderByCreatedDateDesc(alb.getId()).stream()
+                            .filter(s -> Objects.equals(s.getStatus(), Constant.StatusSong.APPROVED))
+                            .toList();
+                    int totalDur = albSongs.stream().mapToInt(s -> s.getDuration() != null ? s.getDuration() : 0).sum();
+                    Map<String, Object> am = new HashMap<>();
+                    am.put("id", alb.getId());
+                    am.put("title", alb.getName());
+                    am.put("coverImage", alb.getAvatar());
+                    am.put("releaseDate", alb.getReleaseDate() != null ? alb.getReleaseDate().toString() : null);
+                    am.put("totalTracks", albSongs.size());
+                    am.put("durationSeconds", totalDur);
+                    am.put("description", alb.getDescription());
+                    return am;
+                })
+                .toList();
+
+        long followerCount = followRepository.countByIdolId(artist.getId());
+        boolean isFollowing = viewerId != null && followRepository.findByUserIdAndIdolId(viewerId, artist.getId()).isPresent();
+
+        Map<String, Object> profile = new HashMap<>();
+        profile.put("id", artist.getId());
+        profile.put("name", NotificationService.displayName(artist));
+        profile.put("stageName", artist.getStageName());
+        profile.put("firstName", artist.getFirstName());
+        profile.put("lastName", artist.getLastName());
+        profile.put("avatar", artist.getAvatar());
+        profile.put("bio", artist.getBio());
+        profile.put("location", artist.getLocation());
+        profile.put("followerCount", followerCount);
+        profile.put("isFollowing", isFollowing);
+        profile.put("totalPlays", totalPlays);
+        profile.put("totalSongs", approvedSongs.size());
+        profile.put("totalAlbums", albumDtos.size());
+        profile.put("songs", songDtos);
+        profile.put("albums", albumDtos);
+        profile.put("collaborators", new ArrayList<>(collabMap.values()));
+
+        map.put(Constant.RESPONSE_KEY.DATA, profile);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
     }
 
     @Transactional
@@ -123,14 +357,17 @@ public class SongService {
 
         Song saved = songRepository.save(song);
 
-        Own own = Own.builder()
+        Own mainOwn = Own.builder()
                 .song(saved)
                 .user(actor)
-                .status((byte) 1)
+                .artistRole(Constant.ArtistRole.MAIN)
+                .status(Constant.StatusOwn.ACCEPTED)
                 .createdBy(actor.getId())
                 .createdDate(now)
                 .build();
-        ownRepository.save(own);
+        ownRepository.save(mainOwn);
+
+        inviteCollaborators(saved, actor, request.getCollaboratorIds(), now);
 
         if (request.getGenreId() != null && !request.getGenreId().isBlank()) {
             genreRepository.findById(request.getGenreId()).ifPresent(genre -> {
@@ -157,7 +394,7 @@ public class SongService {
             );
         }
 
-        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved));
+        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved, actor.getId()));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }
@@ -178,10 +415,10 @@ public class SongService {
         }
 
         User actor = actorOpt.get();
-        boolean ownsSong = ownRepository.findBySongId(songId).stream()
-                .anyMatch(o -> o.getUser() != null && o.getUser().getId().equals(actor.getId()));
-        if (!ownsSong && !Constant.Role.ADMIN.name().equalsIgnoreCase(actor.getRole())) {
-            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PERMISSION.getCode(), "You do not have permission to edit this track."));
+        boolean isMain = ownRepository.findBySongId(songId).stream()
+                .anyMatch(o -> o.getUser() != null && o.getUser().getId().equals(actor.getId()) && isMainOwner(o));
+        if (!isMain && !Constant.Role.ADMIN.name().equalsIgnoreCase(actor.getRole())) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PERMISSION.getCode(), "Only the primary artist can edit this track."));
             return map;
         }
 
@@ -241,7 +478,146 @@ public class SongService {
             }
         }
 
-        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved));
+        if (request.getCollaboratorIds() != null) {
+            Set<String> desired = new HashSet<>(request.getCollaboratorIds());
+            desired.remove(actor.getId());
+
+            List<Own> existingFeats = ownRepository.findBySongId(songId).stream()
+                    .filter(o -> !isMainOwner(o))
+                    .toList();
+            for (Own feat : existingFeats) {
+                if (feat.getUser() == null || !desired.contains(feat.getUser().getId())) {
+                    ownRepository.delete(feat);
+                }
+            }
+            inviteCollaborators(saved, actor, new ArrayList<>(desired), now);
+        }
+
+        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved, actor.getId()));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<Object, Object> getPendingCollaborations(String artistEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> artistOpt = userRepository.findByEmailIgnoreCase(artistEmail);
+        if (artistOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+
+        List<Map<String, Object>> invites = ownRepository
+                .findByUserIdAndStatus(artistOpt.get().getId(), Constant.StatusOwn.PENDING)
+                .stream()
+                .filter(o -> o.getSong() != null)
+                .map(o -> {
+                    Song s = o.getSong();
+                    List<Own> songOwners = getSortedOwners(s.getId());
+                    User mainArtist = songOwners.stream()
+                            .filter(this::isMainOwner)
+                            .map(Own::getUser)
+                            .findFirst()
+                            .orElse(null);
+
+                    Map<String, Object> dto = new HashMap<>();
+                    dto.put("ownId", o.getId());
+                    dto.put("songId", s.getId());
+                    dto.put("songName", s.getName());
+                    dto.put("songAvatar", s.getAvatar());
+                    dto.put("audio", s.getAudio());
+                    dto.put("duration", s.getDuration() != null ? s.getDuration() : 0);
+                    dto.put("songStatus", s.getStatus());
+                    dto.put("invitedById", mainArtist != null ? mainArtist.getId() : null);
+                    dto.put("invitedByName", mainArtist != null ? NotificationService.displayName(mainArtist) : "Artist");
+                    dto.put("invitedByAvatar", mainArtist != null ? mainArtist.getAvatar() : null);
+                    dto.put("createdDate", o.getCreatedDate());
+                    return dto;
+                })
+                .toList();
+
+        map.put(Constant.RESPONSE_KEY.DATA, invites);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> respondCollaboration(String songId, boolean accept, String artistEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> artistOpt = userRepository.findByEmailIgnoreCase(artistEmail);
+        if (artistOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+        User responder = artistOpt.get();
+        Optional<Own> ownOpt = ownRepository.findBySongIdAndUserId(songId, responder.getId());
+        if (ownOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR404", "Collaboration invitation not found."));
+            return map;
+        }
+
+        Own own = ownOpt.get();
+        if (isMainOwner(own)) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR400", "Primary artist cannot respond to their own track invite."));
+            return map;
+        }
+
+        Song song = own.getSong();
+        own.setStatus(accept ? Constant.StatusOwn.ACCEPTED : Constant.StatusOwn.DECLINED);
+        own.setUpdatedBy(responder.getId());
+        own.setUpdatedDate(new Timestamp(System.currentTimeMillis()));
+        ownRepository.save(own);
+
+        // Notify Main Artist about the response
+        getSortedOwners(songId).stream()
+                .filter(this::isMainOwner)
+                .map(Own::getUser)
+                .findFirst()
+                .ifPresent(mainArtist -> notificationService.notifyUser(
+                        mainArtist,
+                        responder,
+                        accept ? "COLLAB_ACCEPTED" : "COLLAB_DECLINED",
+                        accept ? "Collaboration Accepted!" : "Collaboration Declined",
+                        NotificationService.displayName(responder) + (accept
+                                ? " accepted your collaboration invite on \"" + song.getName() + "\"."
+                                : " declined your collaboration invite on \"" + song.getName() + "\"."),
+                        "/artist/songs",
+                        song.getAvatar()
+                ));
+
+        // If the song is already APPROVED and collaborator just accepted, notify collaborator's followers too!
+        if (accept && Objects.equals(song.getStatus(), Constant.StatusSong.APPROVED)) {
+            String responderName = NotificationService.displayName(responder);
+            notificationService.notifyArtistFollowers(
+                    responder,
+                    "NEW_RELEASE",
+                    "New Collaboration from " + responderName,
+                    responderName + " is featured on \"" + song.getName() + "\". Listen now!",
+                    "/",
+                    song.getAvatar()
+            );
+        }
+
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("songId", songId, "accepted", accept));
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> leaveCollaboration(String songId, String artistEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> artistOpt = userRepository.findByEmailIgnoreCase(artistEmail);
+        if (artistOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+        Optional<Own> ownOpt = ownRepository.findBySongIdAndUserId(songId, artistOpt.get().getId());
+        if (ownOpt.isEmpty() || isMainOwner(ownOpt.get())) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError("ERR400", "Only a collaborating artist can leave credits."));
+            return map;
+        }
+        ownRepository.delete(ownOpt.get());
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("songId", songId, "left", true));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }
@@ -254,11 +630,14 @@ public class SongService {
             map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
             return map;
         }
-        List<SongResponse> list = ownRepository.findByUserId(artistOpt.get().getId())
+        String artistId = artistOpt.get().getId();
+        List<SongResponse> list = ownRepository.findByUserId(artistId)
                 .stream()
+                .filter(this::isAcceptedOwner)
                 .map(Own::getSong)
                 .filter(Objects::nonNull)
-                .map(this::toResponse)
+                .sorted(Comparator.comparing(Song::getCreatedDate, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(s -> toResponse(s, artistId))
                 .toList();
 
         map.put(Constant.RESPONSE_KEY.DATA, list);
@@ -273,7 +652,7 @@ public class SongService {
                 ? songRepository.findByStatusOrderByCreatedDateDesc(status)
                 : songRepository.findAllByOrderByCreatedDateDesc();
 
-        List<SongResponse> list = songs.stream().map(this::toResponse).toList();
+        List<SongResponse> list = songs.stream().map(s -> toResponse(s, null)).toList();
         map.put(Constant.RESPONSE_KEY.DATA, list);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
@@ -284,7 +663,7 @@ public class SongService {
         Map<Object, Object> map = new HashMap<>();
         List<SongResponse> list = songRepository.findByStatusOrderByCreatedDateDesc(Constant.StatusSong.APPROVED)
                 .stream()
-                .map(this::toResponse)
+                .map(s -> toResponse(s, null))
                 .toList();
         map.put(Constant.RESPONSE_KEY.DATA, list);
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
@@ -313,14 +692,20 @@ public class SongService {
         Song saved = songRepository.save(song);
 
         if (Objects.equals(status, Constant.StatusSong.APPROVED) || Objects.equals(status, Constant.StatusSong.REJECTED)) {
-            List<Own> owners = ownRepository.findBySongId(saved.getId());
-            if (!owners.isEmpty() && owners.get(0).getUser() != null) {
-                User artist = owners.get(0).getUser();
-                User adminActor = userRepository.findByEmailIgnoreCase(adminEmail).orElse(null);
-                String artistName = artist.getStageName() != null && !artist.getStageName().isBlank()
-                        ? artist.getStageName()
-                        : (artist.getFirstName() + " " + artist.getLastName()).trim();
-                boolean approved = Objects.equals(status, Constant.StatusSong.APPROVED);
+            List<User> acceptedArtists = getSortedOwners(saved.getId()).stream()
+                    .filter(this::isAcceptedOwner)
+                    .map(Own::getUser)
+                    .toList();
+
+            User adminActor = userRepository.findByEmailIgnoreCase(adminEmail).orElse(null);
+            boolean approved = Objects.equals(status, Constant.StatusSong.APPROVED);
+            String allArtistLabel = acceptedArtists.stream()
+                    .map(NotificationService::displayName)
+                    .reduce((a, b) -> a + ", " + b)
+                    .orElse("Artist");
+
+            for (User artist : acceptedArtists) {
+                String artistName = NotificationService.displayName(artist);
                 resendMailService.sendSongModeration(
                         artist.getEmail(),
                         artistName,
@@ -339,20 +724,35 @@ public class SongService {
                         "/artist/songs",
                         saved.getAvatar()
                 );
-                if (approved) {
-                    notificationService.notifyArtistFollowers(
-                            artist,
-                            "NEW_RELEASE",
-                            "New Track from " + artistName,
-                            artistName + " just released \"" + saved.getName() + "\". Listen now!",
-                            "/",
-                            saved.getAvatar()
-                    );
+            }
+
+            if (approved && !acceptedArtists.isEmpty()) {
+                // Deduplicate followers across all participating artists so no listener gets duplicate pushes
+                Set<String> notifiedFollowerIds = new HashSet<>();
+                for (User a : acceptedArtists) {
+                    notifiedFollowerIds.add(a.getId());
+                }
+                User primaryArtist = acceptedArtists.get(0);
+                for (User artist : acceptedArtists) {
+                    for (Follow f : followRepository.findByIdolId(artist.getId())) {
+                        User follower = f.getUser();
+                        if (follower != null && notifiedFollowerIds.add(follower.getId())) {
+                            notificationService.notifyUser(
+                                    follower,
+                                    primaryArtist,
+                                    "NEW_RELEASE",
+                                    "New Release: " + allArtistLabel,
+                                    allArtistLabel + " just released \"" + saved.getName() + "\". Listen now!",
+                                    "/",
+                                    saved.getAvatar()
+                            );
+                        }
+                    }
                 }
             }
         }
 
-        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved));
+        map.put(Constant.RESPONSE_KEY.DATA, toResponse(saved, null));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }
@@ -368,10 +768,10 @@ public class SongService {
 
         if (!isAdmin) {
             Optional<User> actorOpt = userRepository.findByEmailIgnoreCase(actorEmail);
-            boolean ownsSong = actorOpt.isPresent() && ownRepository.findBySongId(songId).stream()
-                    .anyMatch(o -> o.getUser() != null && o.getUser().getId().equals(actorOpt.get().getId()));
-            if (!ownsSong) {
-                map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PERMISSION.getCode(), "You do not have permission to delete this song."));
+            boolean isMain = actorOpt.isPresent() && ownRepository.findBySongId(songId).stream()
+                    .anyMatch(o -> o.getUser() != null && o.getUser().getId().equals(actorOpt.get().getId()) && isMainOwner(o));
+            if (!isMain) {
+                map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.INVALID_PERMISSION.getCode(), "Only the primary artist can delete this song."));
                 return map;
             }
         }

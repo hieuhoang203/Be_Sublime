@@ -66,13 +66,29 @@ public class PlaylistService {
 
     private Map<String, Object> songItemDto(PlaylistSong ps, String currentUserId) {
         Song song = ps.getSong();
-        var owners = ownRepository.findBySongId(song.getId());
-        User artist = owners.isEmpty() ? null : owners.get(0).getUser();
-        String artistName = artist != null
-                ? (artist.getStageName() != null && !artist.getStageName().isBlank()
-                ? artist.getStageName()
-                : (artist.getFirstName() + " " + artist.getLastName()).trim())
-                : "Unknown Artist";
+        var owners = ownRepository.findBySongIdOrderByCreatedDateAsc(song.getId()).stream()
+                .filter(o -> o.getUser() != null)
+                .filter(o -> o.getStatus() == null || Objects.equals(o.getStatus(), Constant.StatusOwn.ACCEPTED))
+                .sorted(java.util.Comparator.comparingInt(o ->
+                        (o.getArtistRole() == null || Constant.ArtistRole.MAIN.equalsIgnoreCase(o.getArtistRole())) ? 0 : 1))
+                .toList();
+
+        List<Map<String, Object>> artistCredits = owners.stream().map(o -> {
+            User u = o.getUser();
+            Map<String, Object> cm = new HashMap<>();
+            cm.put("id", u.getId());
+            cm.put("name", NotificationService.displayName(u));
+            cm.put("avatar", u.getAvatar());
+            cm.put("artistRole", o.getArtistRole() != null ? o.getArtistRole() : Constant.ArtistRole.MAIN);
+            return cm;
+        }).toList();
+
+        String artistName = artistCredits.isEmpty()
+                ? "Unknown Artist"
+                : artistCredits.stream()
+                .map(c -> String.valueOf(c.get("name")))
+                .reduce((a, b) -> a + ", " + b)
+                .orElse("Unknown Artist");
 
         var genres = genreSongRepository.findBySongId(song.getId());
         Genre genre = genres.isEmpty() ? null : genres.get(0).getGenre();
@@ -82,7 +98,8 @@ public class PlaylistService {
         m.put("title", song.getName());
         m.put("name", song.getName());
         m.put("artist", artistName);
-        m.put("artistId", artist != null ? artist.getId() : null);
+        m.put("artistId", artistCredits.isEmpty() ? null : artistCredits.get(0).get("id"));
+        m.put("artists", artistCredits);
         m.put("album", song.getAlbum() != null ? song.getAlbum().getName() : "Single");
         m.put("duration", song.getDuration() != null ? song.getDuration() : 0);
         m.put("audioUrl", song.getAudio());

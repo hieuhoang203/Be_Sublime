@@ -58,6 +58,24 @@ public class NotificationService {
         return full.isEmpty() ? user.getEmail() : full;
     }
 
+    public static String resolveSectionRoute(String type, String link) {
+        if (type == null) return link != null ? link : "/";
+        return switch (type) {
+            case "ARTIST_REGISTERED" -> "/admin/artists";
+            case "SONG_SUBMITTED" -> "/admin/songs";
+            case "SONG_APPROVED", "SONG_REJECTED", "COLLAB_INVITED", "COLLAB_ACCEPTED", "COLLAB_DECLINED", "SONG_MOMENT" -> "/artist/songs";
+            case "ALBUM_STATUS_UPDATED" -> "/artist/albums";
+            case "SONG_LIKED", "ARTIST_FOLLOWED" -> "/artist/analytics";
+            case "ALBUM_PUBLISHED" -> "/user/library";
+            case "PLAYLIST_COLLAB_ADDED", "PLAYLIST_COLLAB_REMOVED" -> "/user/playlists";
+            case "ARTIST_APPROVED" -> "/artist";
+            default -> {
+                if (link != null && link.startsWith("/user/playlist/")) yield "/user/playlists";
+                yield link != null && !link.isBlank() ? link : "/";
+            }
+        };
+    }
+
     private Map<String, Object> toDto(Notification n) {
         Map<String, Object> dto = new HashMap<>();
         dto.put("id", n.getId());
@@ -65,6 +83,7 @@ public class NotificationService {
         dto.put("title", n.getTitle());
         dto.put("message", n.getMessage());
         dto.put("link", n.getLink() != null ? n.getLink() : "/");
+        dto.put("sectionRoute", resolveSectionRoute(n.getType(), n.getLink()));
         dto.put("imageUrl", n.getImageUrl());
         dto.put("isRead", Boolean.TRUE.equals(n.getIsRead()));
         dto.put("createdDate", n.getCreatedDate());
@@ -267,13 +286,50 @@ public class NotificationService {
                 .stream()
                 .map(this::toDto)
                 .toList();
-        long unreadCount = notificationRepository.countByRecipientIdAndIsReadFalse(user.getId());
+        List<Notification> allUnread = notificationRepository.findByRecipientIdAndIsReadFalse(user.getId());
+        long unreadCount = allUnread.size();
+
+        Map<String, Long> unreadByType = new HashMap<>();
+        Map<String, Long> unreadByRoute = new HashMap<>();
+        for (Notification n : allUnread) {
+            String typeKey = n.getType() != null ? n.getType() : "GENERAL";
+            unreadByType.merge(typeKey, 1L, Long::sum);
+            String routeKey = resolveSectionRoute(n.getType(), n.getLink());
+            unreadByRoute.merge(routeKey, 1L, Long::sum);
+        }
 
         Map<String, Object> data = new HashMap<>();
         data.put("items", items);
         data.put("unreadCount", unreadCount);
+        data.put("unreadByType", unreadByType);
+        data.put("unreadByRoute", unreadByRoute);
         data.put("fcmReady", firebaseConfig.isFirebaseReady());
         map.put(Constant.RESPONSE_KEY.DATA, data);
+        map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
+        return map;
+    }
+
+    @Transactional
+    public Map<Object, Object> markRouteAsRead(String route, String userEmail) {
+        Map<Object, Object> map = new HashMap<>();
+        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(userEmail);
+        if (userOpt.isEmpty()) {
+            map.put(Constant.RESPONSE_KEY.RESULT, Result.formError(Message.ACCOUNT_NOT_EXISTS.getCode(), Message.ACCOUNT_NOT_EXISTS.getMessage()));
+            return map;
+        }
+        String targetRoute = route != null ? route.trim() : "";
+        List<Notification> unread = notificationRepository.findByRecipientIdAndIsReadFalse(userOpt.get().getId());
+        List<Notification> matched = new java.util.ArrayList<>();
+        for (Notification n : unread) {
+            if (targetRoute.equals(resolveSectionRoute(n.getType(), n.getLink()))) {
+                n.setIsRead(true);
+                matched.add(n);
+            }
+        }
+        if (!matched.isEmpty()) {
+            notificationRepository.saveAll(matched);
+        }
+        map.put(Constant.RESPONSE_KEY.DATA, Map.of("route", targetRoute, "updated", matched.size()));
         map.put(Constant.RESPONSE_KEY.RESULT, Result.OK());
         return map;
     }

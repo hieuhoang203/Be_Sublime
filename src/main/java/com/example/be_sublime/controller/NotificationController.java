@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -44,6 +45,16 @@ public class NotificationController {
     public ResponseEntity<ResponseData<Object>> markAllAsRead(Authentication authentication) {
         return ResponseEntity.ok(ResponseData.createResponse(
                 notificationService.markAllAsRead(authentication.getName())
+        ));
+    }
+
+    @PatchMapping("/read-by-route")
+    public ResponseEntity<ResponseData<Object>> markRouteAsRead(
+            @RequestParam String route,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(ResponseData.createResponse(
+                notificationService.markRouteAsRead(route, authentication.getName())
         ));
     }
 

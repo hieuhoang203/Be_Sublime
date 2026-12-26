@@ -27,13 +27,18 @@ public class GenreService {
     private final GenreAlbumRepository genreAlbumRepository;
 
     private Map<String, Object> toDto(Genre genre) {
+        var links = genreSongRepository.findByGenreId(genre.getId());
+        long approvedCount = links.stream()
+                .filter(gs -> gs.getSong() != null && java.util.Objects.equals(gs.getSong().getStatus(), Constant.StatusSong.APPROVED))
+                .count();
         Map<String, Object> dto = new HashMap<>();
         dto.put("id", genre.getId());
         dto.put("name", genre.getName());
         dto.put("color", genre.getColor() != null ? genre.getColor() : "#1db954");
         dto.put("description", genre.getDescription());
         dto.put("status", genre.getStatus());
-        dto.put("songCount", genreSongRepository.countByGenreId(genre.getId()));
+        dto.put("songCount", approvedCount);
+        dto.put("totalSongCount", links.size());
         dto.put("createdDate", genre.getCreatedDate());
         dto.put("updatedDate", genre.getUpdatedDate());
         return dto;

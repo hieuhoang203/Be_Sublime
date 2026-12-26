@@ -150,12 +150,9 @@ public class AlbumService {
             if (s.getDuration() != null) computedDuration += s.getDuration();
         }
 
-        int finalDuration = computedDuration > 0
-                ? computedDuration
-                : (album.getDuration() != null ? album.getDuration() : 0);
-        int finalTrackCount = !albumSongs.isEmpty()
-                ? albumSongs.size()
-                : (album.getTotalTrack() != null ? album.getTotalTrack() : 0);
+        // Always reflect actual linked tracks & duration from PostgreSQL (never stale/fake manual numbers)
+        int finalDuration = computedDuration;
+        int finalTrackCount = albumSongs.size();
 
         Map<String, Object> dto = new HashMap<>();
         dto.put("id", album.getId());

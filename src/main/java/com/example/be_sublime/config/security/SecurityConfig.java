@@ -38,7 +38,7 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/genres/**", "/api/songs/**", "/api/albums/**", "/api/playlists/**", "/api/search/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/genres/**", "/api/songs/**", "/api/albums/**", "/api/playlists/**", "/api/artists/**", "/api/search/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/songs/*/play").permitAll()
                         .requestMatchers(
                                 "/ws/**",

@@ -11,6 +11,8 @@ public interface GenreSongRepository extends JpaRepository<GenreSong, String> {
 
     List<GenreSong> findBySongId(String songId);
 
+    List<GenreSong> findByGenreId(String genreId);
+
     long countByGenreId(String genreId);
 
     void deleteBySongId(String songId);

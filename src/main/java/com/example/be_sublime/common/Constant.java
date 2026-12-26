@@ -31,4 +31,15 @@ public class Constant {
         Byte INACTIVE = 2;
     }
 
+    public interface StatusOwn {
+        Byte PENDING = 0;
+        Byte ACCEPTED = 1;
+        Byte DECLINED = 2;
+    }
+
+    public interface ArtistRole {
+        String MAIN = "MAIN";
+        String FEAT = "FEAT";
+    }
+
 }

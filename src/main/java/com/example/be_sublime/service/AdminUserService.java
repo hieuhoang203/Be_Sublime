@@ -18,6 +18,7 @@ import com.example.be_sublime.repository.LikedSongRepository;
 import com.example.be_sublime.repository.OwnRepository;
 import com.example.be_sublime.repository.PlayListRepository;
 import com.example.be_sublime.repository.RecentSongRepository;
+import com.example.be_sublime.repository.SongRepository;
 import com.example.be_sublime.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -41,6 +42,7 @@ public class AdminUserService {
     private final LikedSongRepository likedSongRepository;
     private final PlayListRepository playListRepository;
     private final RecentSongRepository recentSongRepository;
+    private final SongRepository songRepository;
     private final ResendMailService resendMailService;
     private final NotificationService notificationService;
 
@@ -59,7 +61,10 @@ public class AdminUserService {
         dto.put("createdDate", user.getCreatedDate());
         dto.put("updatedDate", user.getUpdatedDate());
         if (Constant.Role.ARTIST.name().equalsIgnoreCase(user.getRole())) {
-            dto.put("totalSongs", ownRepository.findByUserId(user.getId()).size());
+            long acceptedSongs = ownRepository.findByUserId(user.getId()).stream()
+                    .filter(o -> o.getStatus() == null || Objects.equals(o.getStatus(), Constant.StatusOwn.ACCEPTED))
+                    .count();
+            dto.put("totalSongs", acceptedSongs);
             dto.put("followerCount", followRepository.countByIdolId(user.getId()));
         } else {
             dto.put("likedCount", likedSongRepository.findByUserIdOrderByCreatedDateDesc(user.getId()).size());
@@ -103,6 +108,7 @@ public class AdminUserService {
 
         if (isArtist) {
             List<Song> songs = ownRepository.findByUserId(user.getId()).stream()
+                    .filter(o -> o.getStatus() == null || Objects.equals(o.getStatus(), Constant.StatusOwn.ACCEPTED))
                     .map(Own::getSong)
                     .filter(Objects::nonNull)
                     .toList();
@@ -141,7 +147,7 @@ public class AdminUserService {
                 am.put("id", a.getId());
                 am.put("name", a.getName());
                 am.put("avatar", a.getAvatar());
-                am.put("totalTrack", a.getTotalTrack() != null ? a.getTotalTrack() : 0);
+                am.put("totalTrack", songRepository.findByAlbumIdOrderByCreatedDateDesc(a.getId()).size());
                 am.put("recordLabel", a.getRecordLabel());
                 am.put("status", a.getStatus() != null ? a.getStatus() : 1);
                 am.put("createdDate", a.getCreatedDate());
